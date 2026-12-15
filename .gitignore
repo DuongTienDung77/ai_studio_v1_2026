@@ -21,3 +21,7 @@ nohup.out
 # Binary assets không được code tham chiếu (trừ logo chính thức)
 assets/*.png
 !assets/han-phong-ai-logo.png
+
+# internal working files
+scripts/blob-shas.txt
+scripts/push-plan.md
