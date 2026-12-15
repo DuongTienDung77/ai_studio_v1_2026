@@ -18,5 +18,6 @@ nohup.out
 # OS files
 .DS_Store
 
-# Binary assets không được code tham chiếu
+# Binary assets không được code tham chiếu (trừ logo chính thức)
 assets/*.png
+!assets/han-phong-ai-logo.png

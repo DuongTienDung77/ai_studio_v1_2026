@@ -564,7 +564,7 @@ export default function App() {
     <div className={activeAppTab === 'ai-studio' ? 'ai-studio-host' : 'app-shell'}>
       <header className="topbar">
         <a className="brand-lockup" href="#top" aria-label={t.about}>
-          <span className="brand-symbol"><span>H</span><i /></span>
+          <span className="brand-symbol"><img className="brand-logo-img" src="./assets/han-phong-ai-logo.png" alt="Logo Hàn Phong AI" /></span>
           <span className="brand-wordmark"><strong>HÀN PHONG</strong><small>AI FASHION STUDIO</small></span>
         </a>
         <div className="topbar-note"><span className="live-dot" />{t.topLabel}</div>
@@ -769,7 +769,7 @@ export default function App() {
         </div>
 
         <footer className="app-footer">
-          <div className="footer-brand"><span className="footer-mark">HP</span><span>{t.about}</span></div>
+          <div className="footer-brand"><span className="footer-mark"><img className="brand-logo-img" src="./assets/han-phong-ai-logo.png" alt="Logo Hàn Phong AI" /></span><span>{t.about}</span></div>
           <div className="footer-center"><span>{t.creator}</span><a href="tel:0917939111">{t.phone}</a><button onClick={copyBank}><Copy size={12} />{t.coffee}</button></div>
           <span className="footer-note">{t.copyright}</span>
         </footer>
