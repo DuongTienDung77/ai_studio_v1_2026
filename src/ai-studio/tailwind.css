@@ -1,0 +1,35 @@
+@tailwind components;
+@tailwind utilities;
+
+.ai-studio-host .animate-progress-indeterminate {
+  animation: ai-studio-progress-indeterminate 1.5s ease-in-out infinite;
+  transform-origin: center;
+}
+@keyframes ai-studio-progress-indeterminate {
+  0% { transform: translateX(-100%) scaleX(0); }
+  50% { transform: translateX(0) scaleX(.5); }
+  100% { transform: translateX(100%) scaleX(0); }
+}
+
+/* Tailwind preflight is disabled so the parent app remains untouched. Keep
+   copied SVG icons deterministic even when parent CSS is loaded afterwards. */
+.ai-studio-host svg { width: 1.5rem; height: 1.5rem; flex: 0 0 auto; }
+.ai-studio-host svg[class~="w-3"] { width: .75rem; height: .75rem; }
+.ai-studio-host svg[class~="w-4"] { width: 1rem; height: 1rem; }
+.ai-studio-host svg[class~="w-5"] { width: 1.25rem; height: 1.25rem; }
+.ai-studio-host svg[class~="w-6"] { width: 1.5rem; height: 1.5rem; }
+.ai-studio-host svg[class~="w-8"] { width: 2rem; height: 2rem; }
+.ai-studio-host svg[class~="w-10"] { width: 2.5rem; height: 2.5rem; }
+.ai-studio-host svg[class~="w-12"] { width: 3rem; height: 3rem; }
+
+/* Without preflight, native form controls keep the browser's light chrome
+   (gray ButtonFace on <button>, white <input>/<textarea>/<select>) which
+   glares on the dark theme. Reset with :where() so specificity stays below
+   every utility class and intentional component backgrounds still win. */
+:where(.ai-studio-host) button { background-color: transparent; }
+:where(.ai-studio-host) input,
+:where(.ai-studio-host) textarea,
+:where(.ai-studio-host) select {
+  background-color: transparent;
+  color: inherit;
+}

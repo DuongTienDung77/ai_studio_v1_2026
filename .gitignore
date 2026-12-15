@@ -1,0 +1,22 @@
+# Dependencies & build
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# Workspace artifacts (không đưa lên repo)
+skills/
+upload/
+download/
+*.log
+nohup.out
+
+# OS files
+.DS_Store
+
+# Binary assets không được code tham chiếu
+assets/*.png
