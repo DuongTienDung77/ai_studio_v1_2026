@@ -14,6 +14,8 @@ export type GenerateImageArgs = {
   identity: InlineImage;
   outfits: InlineImage[];
   pose: InlineImage;
+  character?: InlineImage;
+  characterNote?: string;
   extraNote?: string;
 };
 
@@ -73,6 +75,10 @@ export async function generateFashionImage(args: GenerateImageArgs): Promise<str
     imageBlock(args.identity),
     { type: 'text', text: `REFERENCE IMAGE${args.outfits.length > 1 ? 'S' : ''} — GARMENT AND ACCESSORY${args.outfits.length > 1 ? ' REFERENCES' : ' REFERENCE'}. Use these only for clothing and styling.` },
     ...args.outfits.map(imageBlock),
+    ...(args.character ? [
+      { type: 'text', text: 'REFERENCE IMAGE — CHARACTER STYLE CARD. Reproduce this character\'s complete outfit, hairstyle, accessories, footwear and color mood faithfully. Do NOT copy this character\'s face or identity: the face always comes from REFERENCE IMAGE 1. If garment references above are also provided, merge them coherently with this character styling.' },
+      imageBlock(args.character),
+    ] : []),
     { type: 'text', text: 'REFERENCE IMAGE — POSE ONLY. Follow the mannequin body stance, limb placement, and camera angle. Do not copy the mannequin, watermark, labels, or background.' },
     imageBlock(args.pose),
   ];
@@ -81,6 +87,7 @@ export async function generateFashionImage(args: GenerateImageArgs): Promise<str
     'Create exactly ONE photorealistic, premium fashion lookbook photograph of a clearly adult fashion model.',
     'REFERENCE PRIORITY: the labeled identity image is the sole identity reference; preserve the same face, recognizable facial features, skin tone, and hair. The labeled garment images are clothing/accessory references: faithfully reproduce their visible colors, materials, silhouettes, patterns, and accessories, combining them into one coherent complete outfit. The labeled pose image controls body stance, limb placement, and camera angle only.',
     'Keep the model fully clothed in a tasteful, non-sexual fashion-catalog pose. Natural human anatomy, realistic fabric, editorial studio lighting, clean neutral background, head-to-toe composition, crisp details, no extra people, no text or logos.',
+    args.characterNote ? 'Character style brief (Chinese source text — interpret it visually, do not render the text): ' + args.characterNote : '',
     `Image aspect ratio: ${args.aspectRatio}.`,
     args.extraNote?.trim() ? `Additional art direction from the user: ${args.extraNote.trim()}` : '',
   ].filter(Boolean).join('\n\n');

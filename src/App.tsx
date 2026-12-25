@@ -26,6 +26,7 @@ import {
 import { generateFashionImage, IMAGE_MODELS } from './gemini';
 import AiStudioApp from './ai-studio/AiStudioApp';
 import { loadPoseAtlas, loadPoseReference, POSE_ATLAS_BASE, type PoseAtlasItem } from './pose-atlas';
+import { buildCharacterStyleNote, characterCategoryLabel, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
 import { MAX_BATCH_POSES, MAX_OUTFIT_IMAGES, toggleSelection, validateImage } from './selection';
 import { compressToInlineImage } from './image-utils';
 
@@ -73,6 +74,17 @@ const copy = {
     noPoseMatch: 'Không tìm thấy tư thế phù hợp.',
     poseAttribution: 'Thư viện tư thế bởi',
     poseSourceNote: 'Ảnh tham chiếu được tải trực tiếp từ nguồn chính thức.',
+    stepCharacters: 'Kho nhân vật',
+    characterHint: 'Chọn một nhân vật mẫu — Gemini sẽ dùng trang phục, kiểu tóc và bảng màu của nhân vật thay cho ảnh đồ tự tải. Chọn tối đa 1 nhân vật mỗi lượt.',
+    characterOptional: 'Tuỳ chọn · tối đa 1 nhân vật',
+    searchCharacters: 'Tìm theo tên, danh mục, phong cách…',
+    allCategories: 'Mọi danh mục',
+    characterLoading: 'Đang tải kho nhân vật…',
+    characterError: 'Chưa tải được kho nhân vật. Kiểm tra kết nối rồi thử lại.',
+    noCharacterMatch: 'Không tìm thấy nhân vật phù hợp.',
+    showMoreCharacters: 'Tải thêm nhân vật',
+    characterAttribution: 'Kho nhân vật bởi',
+    characterSourceNote: 'Ảnh nhân vật tải trực tiếp từ nguồn chính thức.',
     output: 'KHUNG HÌNH SÁNG TẠO',
     resultTitle: 'Ảnh kết quả',
     resultSubtitle: 'Mỗi tư thế tạo ra một ảnh riêng.',
@@ -108,7 +120,7 @@ const copy = {
     localSecurity: 'Không chia sẻ thiết bị nếu bạn đã lưu key.',
     needKey: 'Hãy thêm Gemini API key trước khi tạo ảnh.',
     needFace: 'Vui lòng tải ảnh khuôn mặt mẫu.',
-    needOutfit: 'Vui lòng tải ít nhất một ảnh trang phục hoặc phụ kiện.',
+    needOutfit: 'Vui lòng tải ít nhất một ảnh trang phục/phụ kiện, hoặc chọn một nhân vật mẫu ở kho nhân vật.',
     needPose: 'Vui lòng chọn ít nhất một tư thế.',
     invalidImage: 'Chỉ chấp nhận ảnh PNG, JPG hoặc WebP.',
     largeImage: 'Mỗi ảnh cần dưới 8 MB để gửi ổn định.',
@@ -157,6 +169,17 @@ const copy = {
     noPoseMatch: 'No matching poses.',
     poseAttribution: 'Pose library by',
     poseSourceNote: 'Reference images load directly from the official source.',
+    stepCharacters: 'Character library',
+    characterHint: 'Pick one character card — Gemini will use its outfit, hairstyle and color palette instead of uploaded garment photos. Up to 1 character per batch.',
+    characterOptional: 'Optional · pick up to 1',
+    searchCharacters: 'Search by name, category, style…',
+    allCategories: 'All categories',
+    characterLoading: 'Loading character library…',
+    characterError: 'Could not load the character library. Check your connection and retry.',
+    noCharacterMatch: 'No matching characters.',
+    showMoreCharacters: 'Load more characters',
+    characterAttribution: 'Character library by',
+    characterSourceNote: 'Character images load directly from the official source.',
     output: 'CREATIVE OUTPUT',
     resultTitle: 'Your results',
     resultSubtitle: 'Each selected pose becomes its own image.',
@@ -192,7 +215,7 @@ const copy = {
     localSecurity: 'Avoid saving your key on a shared device.',
     needKey: 'Add your Gemini API key before creating images.',
     needFace: 'Upload a model face photo first.',
-    needOutfit: 'Upload at least one garment or accessory photo.',
+    needOutfit: 'Upload at least one garment/accessory photo, or pick a character card from the library.',
     needPose: 'Select at least one pose.',
     invalidImage: 'Only PNG, JPG, or WebP images are supported.',
     largeImage: 'Each image must be under 8 MB for reliable upload.',
@@ -241,6 +264,17 @@ const copy = {
     noPoseMatch: '조건에 맞는 포즈가 없습니다.',
     poseAttribution: '포즈 라이브러리:',
     poseSourceNote: '이미지는 공식 출처에서 직접 불러옵니다.',
+    stepCharacters: '캐릭터 라이브러리',
+    characterHint: '캐릭터 카드 1개를 선택하면 Gemini가 해당 의상·헤어스타일·컬러를 사용합니다. 선택 사항이며 한 번에 1개만 선택할 수 있습니다.',
+    characterOptional: '선택 사항 · 1개',
+    searchCharacters: '이름, 카테고리, 스타일 검색…',
+    allCategories: '모든 카테고리',
+    characterLoading: '캐릭터 라이브러리 불러오는 중…',
+    characterError: '캐릭터 라이브러리를 불러올 수 없습니다. 연결을 확인하고 다시 시도하세요.',
+    noCharacterMatch: '조건에 맞는 캐릭터가 없습니다.',
+    showMoreCharacters: '캐릭터 더 보기',
+    characterAttribution: '캐릭터 라이브러리:',
+    characterSourceNote: '캐릭터 이미지는 공식 출처에서 직접 불러옵니다.',
     output: '크리에이티브 결과',
     resultTitle: '생성 결과',
     resultSubtitle: '선택한 포즈마다 이미지 한 장을 만듭니다.',
@@ -276,7 +310,7 @@ const copy = {
     localSecurity: '공용 기기에는 키를 저장하지 마세요.',
     needKey: '이미지를 만들기 전에 Gemini API 키를 추가하세요.',
     needFace: '모델 얼굴 사진을 업로드해 주세요.',
-    needOutfit: '의상 또는 액세서리 사진을 하나 이상 업로드하세요.',
+    needOutfit: '의상/액세서리 사진을 업로드하거나 캐릭터 카드를 선택하세요.',
     needPose: '포즈를 하나 이상 선택하세요.',
     invalidImage: 'PNG, JPG, WebP 이미지만 지원합니다.',
     largeImage: '안정적인 업로드를 위해 이미지당 8MB 이하여야 합니다.',
@@ -342,6 +376,13 @@ export default function App() {
   const [angleFilter, setAngleFilter] = useState<AngleFilter>('all');
   const [query, setQuery] = useState('');
   const [selectedPoseIds, setSelectedPoseIds] = useState<string[]>([]);
+  const [characters, setCharacters] = useState<CharacterAtlasItem[]>([]);
+  const [characterLoading, setCharacterLoading] = useState(true);
+  const [characterError, setCharacterError] = useState(false);
+  const [characterQuery, setCharacterQuery] = useState('');
+  const [characterCategory, setCharacterCategory] = useState('all');
+  const [selectedCharacterId, setSelectedCharacterId] = useState('');
+  const [visibleCharacterCount, setVisibleCharacterCount] = useState(24);
   const [visibleCount, setVisibleCount] = useState(24);
   const [results, setResults] = useState<ResultItem[]>([]);
   const [running, setRunning] = useState(false);
@@ -356,6 +397,7 @@ export default function App() {
   const outfitInputRef = useRef<HTMLInputElement>(null);
   const poseInputRef = useRef<HTMLInputElement>(null);
   const previousCatalogScroll = useRef<HTMLDivElement>(null);
+  const characterScrollRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     document.documentElement.lang = language;
@@ -377,6 +419,24 @@ export default function App() {
       })
       .finally(() => {
         if (active) setCatalogLoading(false);
+      });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setCharacterLoading(true);
+    loadCharacterAtlas()
+      .then((items) => {
+        if (!active) return;
+        setCharacters(items);
+        setCharacterError(false);
+      })
+      .catch(() => {
+        if (active) setCharacterError(true);
+      })
+      .finally(() => {
+        if (active) setCharacterLoading(false);
       });
     return () => { active = false; };
   }, []);
@@ -408,6 +468,25 @@ export default function App() {
 
   const visiblePoses = filteredPoses.slice(0, visibleCount);
   const keySaved = Boolean(apiKey);
+
+  const characterCategories = useMemo(() => Array.from(new Set(characters.map((item) => item.category))), [characters]);
+
+  const filteredCharacters = useMemo(() => {
+    const normalized = characterQuery.trim().toLowerCase();
+    return characters.filter((character) => {
+      const categoryMatch = characterCategory === 'all' || character.category === characterCategory;
+      const haystack = [character.id, character.name, character.gender, character.artStyle, character.category, character.hairstyle, character.outfitTitle, character.outfitSummary, character.tags.join(' ')].join(' ').toLowerCase();
+      const textMatch = !normalized || haystack.includes(normalized);
+      return categoryMatch && textMatch;
+    });
+  }, [characters, characterCategory, characterQuery]);
+
+  const visibleCharacters = filteredCharacters.slice(0, visibleCharacterCount);
+
+  const selectedCharacter = useMemo(
+    () => characters.find((character) => character.id === selectedCharacterId) ?? null,
+    [characters, selectedCharacterId],
+  );
 
   function registerFile(file: File): LocalImage | null {
     const validationError = validateImage(file.type, file.size);
@@ -478,6 +557,16 @@ export default function App() {
     setNotice('');
   }
 
+  function toggleCharacter(characterId: string) {
+    setSelectedCharacterId((current) => current === characterId ? '' : characterId);
+    setNotice('');
+  }
+
+  function resetCharacterPage() {
+    setVisibleCharacterCount(24);
+    characterScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
   function saveKey() {
     const next = draftKey.trim();
     if (!next) { localStorage.removeItem(STORAGE_KEY); setApiKey(''); setKeyDialog(false); return; }
@@ -503,7 +592,7 @@ export default function App() {
       return;
     }
     if (!face) { setNotice(t.needFace); return; }
-    if (!outfits.length) { setNotice(t.needOutfit); return; }
+    if (!outfits.length && !selectedCharacter) { setNotice(t.needOutfit); return; }
     if (!selectedPoses.length) { setNotice(t.needPose); return; }
     if (running) return;
 
@@ -517,6 +606,10 @@ export default function App() {
     try {
       const identity = await compressToInlineImage(face.file);
       const outfitImages = await Promise.all(outfits.map((item) => compressToInlineImage(item.file)));
+      const characterImage = selectedCharacter
+        ? await compressToInlineImage(await loadCharacterReference(selectedCharacter.fullUrl))
+        : undefined;
+      const characterNote = selectedCharacter ? buildCharacterStyleNote(selectedCharacter) : undefined;
       for (const item of queued) {
         setActivePoseId(item.pose.id);
         try {
@@ -529,6 +622,8 @@ export default function App() {
             identity,
             outfits: outfitImages,
             pose: poseImage,
+            character: characterImage,
+            characterNote,
             extraNote: artDirection,
           });
           setResults((current) => current.map((result) => result.id === item.id ? { ...result, status: 'done', url: imageUrl } : result));
@@ -652,6 +747,48 @@ export default function App() {
             <section className="step-card pose-card">
               <div className="section-heading pose-heading">
                 <span className="step-number">03</span>
+                <div className="section-copy"><h2>{t.stepCharacters}</h2><p>{t.characterHint}</p></div>
+                <span className="selected-count"><span>{selectedCharacter ? 1 : 0}</span> {t.selected}</span>
+              </div>
+              <div className="pose-tools">
+                <label className="pose-search"><Search size={16} /><input value={characterQuery} onChange={(event) => { setCharacterQuery(event.target.value); resetCharacterPage(); }} placeholder={t.searchCharacters} /></label>
+                <label className="angle-select"><span className="sr-only">{t.allCategories}</span><select value={characterCategory} onChange={(event) => { setCharacterCategory(event.target.value); resetCharacterPage(); }}>
+                  <option value="all">{t.allCategories}</option>
+                  {characterCategories.map((category) => <option key={category} value={category}>{characterCategoryLabel(category)}</option>)}
+                </select><ChevronDown size={14} /></label>
+              </div>
+              {selectedCharacter && (
+                <div className="character-picked">
+                  <img src={selectedCharacter.thumbUrl} alt={selectedCharacter.name} />
+                  <div className="character-picked-copy"><strong>{selectedCharacter.name}</strong><span>{characterCategoryLabel(selectedCharacter.category)} · {selectedCharacter.outfitTitle}</span></div>
+                  <button onClick={() => setSelectedCharacterId('')}><X size={13} />{t.remove}</button>
+                </div>
+              )}
+              <div className="pose-grid" ref={characterScrollRef}>
+                {characterLoading && <div className="catalog-message"><Loader2 className="spin" size={17} />{t.characterLoading}</div>}
+                {characterError && !characterLoading && <div className="catalog-message"><CircleAlert size={17} />{t.characterError}</div>}
+                {!characterLoading && !characterError && visibleCharacters.map((character) => {
+                  const isSelected = selectedCharacterId === character.id;
+                  return (
+                    <button type="button" className={`pose-tile ${isSelected ? 'selected' : ''}`} key={character.id} onClick={() => toggleCharacter(character.id)} aria-pressed={isSelected} title={`${character.name} · ${character.outfitTitle}`}>
+                      <img src={character.thumbUrl} loading="lazy" alt={`${character.name} — ${character.outfitTitle}`} />
+                      <span className="pose-check">{isSelected ? <Check size={13} /> : <Plus size={13} />}</span>
+                      <span className="pose-caption"><strong>{character.name}</strong><span>{characterCategoryLabel(character.category)}</span></span>
+                    </button>
+                  );
+                })}
+                {!characterLoading && !characterError && visibleCharacters.length === 0 && <div className="catalog-message">{t.noCharacterMatch}</div>}
+              </div>
+              {!characterLoading && !characterError && filteredCharacters.length > visibleCharacterCount && (
+                <button className="load-more" onClick={() => setVisibleCharacterCount((count) => count + 24)}>{t.showMoreCharacters}<ArrowDownToLine size={15} /></button>
+              )}
+              <div className="micro-note"><Sparkles size={14} />{t.characterOptional}</div>
+              <div className="atlas-attribution"><span>{t.characterAttribution} <a href={CHARACTER_GALLERY_URL} target="_blank" rel="noreferrer">AI Pose &amp; Character Atlas <ExternalLink size={11} /></a></span><span>{characters.length.toLocaleString()} · {t.characterSourceNote}</span></div>
+            </section>
+
+            <section className="step-card pose-card">
+              <div className="section-heading pose-heading">
+                <span className="step-number">04</span>
                 <div className="section-copy"><h2>{t.stepPoses}</h2><p>{t.poseHint}</p></div>
                 <span className="selected-count"><span>{selectedPoseIds.length}</span> {t.selected}</span>
               </div>
