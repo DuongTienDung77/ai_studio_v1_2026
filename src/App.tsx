@@ -15,6 +15,7 @@ import {
   Loader2,
   LockKeyhole,
   Plus,
+  Save,
   Search,
   ShieldCheck,
   Shirt,
@@ -26,7 +27,7 @@ import {
 import { generateFashionImage, IMAGE_MODELS } from './gemini';
 import AiStudioApp from './ai-studio/AiStudioApp';
 import { loadPoseAtlas, loadPoseReference, POSE_ATLAS_BASE, type PoseAtlasItem } from './pose-atlas';
-import { buildCharacterStyleNote, characterCategoryLabel, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
+import { buildCharacterStyleNote, characterCategoryLabel, characterPromptSuggestions, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
 import { MAX_BATCH_POSES, MAX_OUTFIT_IMAGES, toggleSelection, validateImage } from './selection';
 import { compressToInlineImage } from './image-utils';
 
@@ -35,6 +36,7 @@ type LocalImage = { id: string; file: File; url: string };
 type ResultItem = {
   id: string;
   pose: PoseAtlasItem;
+  shot: number;
   status: 'working' | 'done' | 'error';
   url?: string;
   error?: string;
@@ -85,6 +87,7 @@ const copy = {
     showMoreCharacters: 'Tải thêm nhân vật',
     characterAttribution: 'Kho nhân vật bởi',
     characterSourceNote: 'Ảnh nhân vật tải trực tiếp từ nguồn chính thức.',
+    suggestionsTitle: 'Gợi ý bối cảnh — bấm để thêm vào ghi chú tạo ảnh',
     output: 'KHUNG HÌNH SÁNG TẠO',
     resultTitle: 'Ảnh kết quả',
     resultSubtitle: 'Mỗi tư thế tạo ra một ảnh riêng.',
@@ -103,6 +106,10 @@ const copy = {
     creating: 'Đang xử lý…',
     chooseModel: 'Mô hình Gemini',
     aspect: 'Tỷ lệ ảnh',
+    shotsLabel: 'Ảnh mỗi tư thế',
+    saveSettings: 'Lưu bộ cài đặt',
+    settingsSavedToast: 'Đã lưu bộ cài đặt trên thiết bị này',
+    settingsNote: 'Ảnh đã tải lên không nằm trong bộ cài đặt.',
     artDirection: 'Ghi chú tạo ảnh',
     artDirectionHint: 'Ví dụ: phông studio màu kem, ánh sáng mềm…',
     imageDisclosure: 'Ảnh sẽ được gửi trực tiếp đến Google Gemini để tạo kết quả.',
@@ -180,6 +187,7 @@ const copy = {
     showMoreCharacters: 'Load more characters',
     characterAttribution: 'Character library by',
     characterSourceNote: 'Character images load directly from the official source.',
+    suggestionsTitle: 'Scene ideas — tap to add to the creative note',
     output: 'CREATIVE OUTPUT',
     resultTitle: 'Your results',
     resultSubtitle: 'Each selected pose becomes its own image.',
@@ -198,6 +206,10 @@ const copy = {
     creating: 'Creating…',
     chooseModel: 'Gemini model',
     aspect: 'Image ratio',
+    shotsLabel: 'Shots per pose',
+    saveSettings: 'Save this setup',
+    settingsSavedToast: 'Setup saved on this device',
+    settingsNote: 'Uploaded photos are not part of the saved setup.',
     artDirection: 'Creative direction',
     artDirectionHint: 'For example: warm cream studio, soft light…',
     imageDisclosure: 'Images are sent directly to Google Gemini for generation.',
@@ -275,6 +287,7 @@ const copy = {
     showMoreCharacters: '캐릭터 더 보기',
     characterAttribution: '캐릭터 라이브러리:',
     characterSourceNote: '캐릭터 이미지는 공식 출처에서 직접 불러옵니다.',
+    suggestionsTitle: '장면 추천 — 연출 메모에 추가하려면 누르세요',
     output: '크리에이티브 결과',
     resultTitle: '생성 결과',
     resultSubtitle: '선택한 포즈마다 이미지 한 장을 만듭니다.',
@@ -293,6 +306,10 @@ const copy = {
     creating: '생성 중…',
     chooseModel: 'Gemini 모델',
     aspect: '이미지 비율',
+    shotsLabel: '포즈당 이미지 수',
+    saveSettings: '설정 저장',
+    settingsSavedToast: '이 기기에 설정을 저장했습니다',
+    settingsNote: '업로드한 사진은 설정에 저장되지 않습니다.',
     artDirection: '추가 연출 메모',
     artDirectionHint: '예: 따뜻한 크림색 스튜디오, 부드러운 조명…',
     imageDisclosure: '이미지는 생성을 위해 Google Gemini로 직접 전송됩니다.',
@@ -332,6 +349,7 @@ const copy = {
 
 const STORAGE_KEY = 'han-phong-ai-gemini-key';
 const LANGUAGE_KEY = 'han-phong-ai-language';
+const SESSION_KEY = 'han-phong-ai-saved-setup';
 const ANGLES: AngleFilter[] = ['front', 'diagonal', 'side', 'high', 'low'];
 
 function angleLabel(angle: string, lang: Language) {
@@ -349,6 +367,27 @@ function angleLabel(angle: string, lang: Language) {
 function seriesLabel(series: string, lang: Language) {
   if (series === 'upper') return copy[lang].upperBody;
   return copy[lang].fullBody;
+}
+
+type SavedSetup = {
+  model?: string;
+  aspect?: string;
+  shots?: number;
+  artDirection?: string;
+  poseIds?: string[];
+  characterId?: string;
+  characterCategory?: string;
+};
+
+function readSavedSetup(): SavedSetup | null {
+  try {
+    const raw = localStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SavedSetup;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
 }
 
 export default function App() {
@@ -375,21 +414,34 @@ export default function App() {
   const [seriesFilter, setSeriesFilter] = useState<SeriesFilter>('all');
   const [angleFilter, setAngleFilter] = useState<AngleFilter>('all');
   const [query, setQuery] = useState('');
-  const [selectedPoseIds, setSelectedPoseIds] = useState<string[]>([]);
+  const [selectedPoseIds, setSelectedPoseIds] = useState<string[]>(() => {
+    const saved = readSavedSetup()?.poseIds;
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [];
+  });
   const [characters, setCharacters] = useState<CharacterAtlasItem[]>([]);
   const [characterLoading, setCharacterLoading] = useState(true);
   const [characterError, setCharacterError] = useState(false);
   const [characterQuery, setCharacterQuery] = useState('');
-  const [characterCategory, setCharacterCategory] = useState('all');
-  const [selectedCharacterId, setSelectedCharacterId] = useState('');
+  const [characterCategory, setCharacterCategory] = useState(() => readSavedSetup()?.characterCategory || 'all');
+  const [selectedCharacterId, setSelectedCharacterId] = useState(() => readSavedSetup()?.characterId ?? '');
   const [visibleCharacterCount, setVisibleCharacterCount] = useState(24);
   const [visibleCount, setVisibleCount] = useState(24);
   const [results, setResults] = useState<ResultItem[]>([]);
   const [running, setRunning] = useState(false);
   const [activePoseId, setActivePoseId] = useState('');
-  const [model, setModel] = useState<string>(IMAGE_MODELS[0].id);
-  const [aspect, setAspect] = useState('3:4');
-  const [artDirection, setArtDirection] = useState('');
+  const [model, setModel] = useState<string>(() => {
+    const saved = readSavedSetup()?.model;
+    return saved && IMAGE_MODELS.some((option) => option.id === saved) ? saved : IMAGE_MODELS[0].id;
+  });
+  const [aspect, setAspect] = useState(() => {
+    const saved = readSavedSetup()?.aspect;
+    return saved && ['3:4', '2:3', '4:5', '1:1'].includes(saved) ? saved : '3:4';
+  });
+  const [shotsPerPose, setShotsPerPose] = useState(() => {
+    const saved = readSavedSetup()?.shots;
+    return typeof saved === 'number' && Number.isInteger(saved) && saved >= 1 && saved <= 4 ? saved : 1;
+  });
+  const [artDirection, setArtDirection] = useState(() => readSavedSetup()?.artDirection ?? '');
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
   const urlsRef = useRef<string[]>([]);
@@ -411,7 +463,10 @@ export default function App() {
       .then((items) => {
         if (!active) return;
         setCatalog(items);
-        setSelectedPoseIds((current) => current.length ? current : items[0] ? [items[0].id] : []);
+        setSelectedPoseIds((current) => {
+          const valid = current.filter((id) => items.some((pose) => pose.id === id));
+          return valid.length ? valid : items[0] ? [items[0].id] : [];
+        });
         setCatalogError(false);
       })
       .catch(() => {
@@ -431,6 +486,7 @@ export default function App() {
         if (!active) return;
         setCharacters(items);
         setCharacterError(false);
+        setCharacterCategory((current) => current === 'all' || items.some((item) => item.category === current) ? current : 'all');
       })
       .catch(() => {
         if (active) setCharacterError(true);
@@ -487,6 +543,11 @@ export default function App() {
     () => characters.find((character) => character.id === selectedCharacterId) ?? null,
     [characters, selectedCharacterId],
   );
+
+  const activeSuggestions = useMemo(() => {
+    const category = selectedCharacter?.category ?? (characterCategory !== 'all' ? characterCategory : '');
+    return characterPromptSuggestions(category, language);
+  }, [selectedCharacter, characterCategory, language]);
 
   function registerFile(file: File): LocalImage | null {
     const validationError = validateImage(file.type, file.size);
@@ -584,6 +645,33 @@ export default function App() {
     setToast(t.deleteKey);
   }
 
+  function saveSetup() {
+    const setup: SavedSetup = {
+      model,
+      aspect,
+      shots: shotsPerPose,
+      artDirection,
+      poseIds: selectedPoseIds,
+      characterId: selectedCharacterId,
+      characterCategory,
+    };
+    try {
+      localStorage.setItem(SESSION_KEY, JSON.stringify(setup));
+      setToast(t.settingsSavedToast);
+    } catch {
+      // Storage full or unavailable — keep the session working without persistence.
+    }
+  }
+
+  function applySuggestion(text: string) {
+    setArtDirection((current) => {
+      const trimmed = current.trim();
+      if (trimmed.toLowerCase().includes(text.toLowerCase())) return current;
+      const joined = trimmed ? `${trimmed}, ${text}` : text;
+      return joined.slice(0, 400);
+    });
+  }
+
   async function handleGenerate() {
     if (!apiKey) {
       setNotice(t.needKey);
@@ -598,8 +686,8 @@ export default function App() {
 
     const batch = selectedPoses;
     const batchId = `${Date.now()}`;
-    const queued: ResultItem[] = batch.map((pose, index) => ({ id: `${batchId}-${index}`, pose, status: 'working' }));
-    setResults((current) => [...queued, ...current].slice(0, 12));
+    const queued: ResultItem[] = batch.flatMap((pose, index) => Array.from({ length: shotsPerPose }, (_, shot) => ({ id: `${batchId}-${index}-${shot}`, pose, shot: shot + 1, status: 'working' as const })));
+    setResults((current) => [...queued, ...current].slice(0, Math.max(12, queued.length)));
     setRunning(true);
     setNotice('');
 
@@ -764,6 +852,18 @@ export default function App() {
                   <button onClick={() => setSelectedCharacterId('')}><X size={13} />{t.remove}</button>
                 </div>
               )}
+              {!characterLoading && !characterError && (
+                <div className="prompt-chips">
+                  <span className="prompt-chips-title">{t.suggestionsTitle}</span>
+                  <div className="prompt-chips-row">
+                    {activeSuggestions.map((suggestion) => (
+                      <button type="button" key={suggestion} className={`prompt-chip ${artDirection.toLowerCase().includes(suggestion.toLowerCase()) ? 'active' : ''}`} onClick={() => applySuggestion(suggestion)}>
+                        <Plus size={12} />{suggestion}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               <div className="pose-grid" ref={characterScrollRef}>
                 {characterLoading && <div className="catalog-message"><Loader2 className="spin" size={17} />{t.characterLoading}</div>}
                 {characterError && !characterLoading && <div className="catalog-message"><CircleAlert size={17} />{t.characterError}</div>}
@@ -863,12 +963,12 @@ export default function App() {
                     {results.map((result) => (
                       <article className={`result-card ${result.status}`} key={result.id}>
                         {result.url ? <div className="result-image-wrap"><img src={result.url} alt={`${result.pose.poseCode} fashion result`} />
-                          <a className="download-float" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}.jpg`} title={t.download}><ArrowDownToLine size={16} /></a>
+                          <a className="download-float" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}${result.shot > 1 ? `-${result.shot}` : ''}.jpg`} title={t.download}><ArrowDownToLine size={16} /></a>
                         </div> : <div className="result-placeholder">
                           {result.status === 'working' ? <><Loader2 className="spin" size={24} /><span>{activePoseId === result.pose.id ? t.generating : t.waiting}</span></> : <><CircleAlert size={24} /><span>{t.failed}</span></>}
                         </div>}
-                        <div className="result-meta"><div><strong>{result.pose.poseCode}</strong><span>{angleLabel(result.pose.angle, language)}</span></div>
-                          {result.status === 'done' && result.url && <a className="download-link" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}.jpg`}><ArrowDownToLine size={13} />{t.download}</a>}
+                        <div className="result-meta"><div><strong>{result.pose.poseCode}{result.shot > 1 ? ` · #${result.shot}` : ''}</strong><span>{angleLabel(result.pose.angle, language)}</span></div>
+                          {result.status === 'done' && result.url && <a className="download-link" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}${result.shot > 1 ? `-${result.shot}` : ''}.jpg`}><ArrowDownToLine size={13} />{t.download}</a>}
                           {result.status === 'error' && <span className="result-error" title={result.error}>{result.error || t.failed}</span>}
                         </div>
                       </article>
@@ -887,11 +987,18 @@ export default function App() {
                   <label className="setting-control ratio-setting"><span>{t.aspect}</span><span className="select-wrap"><select value={aspect} onChange={(event) => setAspect(event.target.value)}>
                     <option value="3:4">3:4</option><option value="2:3">2:3</option><option value="4:5">4:5</option><option value="1:1">1:1</option>
                   </select><ChevronDown size={14} /></span></label>
+                  <label className="setting-control ratio-setting"><span>{t.shotsLabel}</span><span className="select-wrap"><select value={shotsPerPose} onChange={(event) => setShotsPerPose(Number(event.target.value))} aria-label={t.shotsLabel}>
+                    <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
+                  </select><ChevronDown size={14} /></span></label>
                 </div>
                 <label className="setting-control note-control"><span>{t.artDirection}</span><textarea value={artDirection} onChange={(event) => setArtDirection(event.target.value.slice(0, 400))} placeholder={t.artDirectionHint} rows={2} /></label>
+                <div className="save-setup-row">
+                  <button type="button" className="save-setup-button" onClick={saveSetup}><Save size={15} />{t.saveSettings}</button>
+                  <span className="save-setup-note">{t.settingsNote}</span>
+                </div>
                 <button className="generate-button" onClick={handleGenerate} disabled={running}>
                   <span className="generate-button-icon">{running ? <Loader2 className="spin" size={18} /> : <Sparkles size={18} />}</span>
-                  <span>{running ? t.creating : t.create}<small>{selectedPoses.length} {t.generationCount}</small></span>
+                  <span>{running ? t.creating : t.create}<small>{selectedPoses.length * shotsPerPose} {t.generationCount}</small></span>
                   {!running && <ArrowRight className="generate-arrow" size={18} />}
                 </button>
                 <p className="privacy-note"><ShieldCheck size={14} /><span>{t.imageDisclosure} {t.privacy}</span></p>
