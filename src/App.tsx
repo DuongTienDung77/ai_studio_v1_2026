@@ -26,6 +26,7 @@ import {
 } from 'lucide-react';
 import { generateFashionImage, IMAGE_MODELS } from './gemini';
 import AiStudioApp from './ai-studio/AiStudioApp';
+import PhotoStudioApp from './photo-studio/PhotoStudioApp';
 import { loadPoseAtlas, loadPoseReference, POSE_ATLAS_BASE, type PoseAtlasItem } from './pose-atlas';
 import { buildCharacterStyleNote, characterCategoryLabel, characterPromptSuggestions, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
 import { MAX_BATCH_POSES, MAX_OUTFIT_IMAGES, toggleSelection, validateImage } from './selection';
@@ -391,10 +392,14 @@ function readSavedSetup(): SavedSetup | null {
 }
 
 export default function App() {
-  const [activeAppTab, setActiveAppTab] = useState<'fashion' | 'ai-studio'>(() => window.location.hash === '#ai-studio' ? 'ai-studio' : 'fashion');
-  function switchAppTab(tab: 'fashion' | 'ai-studio') {
+  const [activeAppTab, setActiveAppTab] = useState<'fashion' | 'ai-studio' | 'photo'>(() => {
+    if (window.location.hash === '#ai-studio') return 'ai-studio';
+    if (window.location.hash === '#photo') return 'photo';
+    return 'fashion';
+  });
+  function switchAppTab(tab: 'fashion' | 'ai-studio' | 'photo') {
     setActiveAppTab(tab);
-    window.history.replaceState(null, '', tab === 'ai-studio' ? '#ai-studio' : '#top');
+    window.history.replaceState(null, '', tab === 'ai-studio' ? '#ai-studio' : tab === 'photo' ? '#photo' : '#top');
   }
   const [language, setLanguage] = useState<Language>(() => {
     const saved = localStorage.getItem(LANGUAGE_KEY);
@@ -755,6 +760,7 @@ export default function App() {
           <div className="app-tabs" role="tablist" aria-label="Ứng dụng">
             <button className={activeAppTab === 'fashion' ? 'active' : ''} onClick={() => switchAppTab('fashion')} role="tab" aria-selected={activeAppTab === 'fashion'}>Hàn Phong AI</button>
             <button className={activeAppTab === 'ai-studio' ? 'active' : ''} onClick={() => switchAppTab('ai-studio')} role="tab" aria-selected={activeAppTab === 'ai-studio'}>Ai studio</button>
+            <button className={activeAppTab === 'photo' ? 'active' : ''} onClick={() => switchAppTab('photo')} role="tab" aria-selected={activeAppTab === 'photo'}>HP Photo</button>
           </div>
           <div className="language-switch" aria-label="Language">
             {(['vi', 'en', 'ko'] as const).map((code) => (
@@ -771,7 +777,7 @@ export default function App() {
         </div>
       </header>
 
-      {activeAppTab === 'ai-studio' ? <AiStudioApp /> : <>
+      {activeAppTab === 'photo' ? <PhotoStudioApp /> : activeAppTab === 'ai-studio' ? <AiStudioApp /> : <>
       <main id="top" className="studio-page">
         <section className="hero-row">
           <div>
