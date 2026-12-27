@@ -4,22 +4,26 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  Bandage,
   Check,
   CircleAlert,
   Copy,
   Crop,
   Download,
+  Eraser,
   Eye,
   FlipHorizontal,
   FlipVertical,
   ImagePlus,
   Loader2,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
   RotateCw,
   ShieldCheck,
   SlidersHorizontal,
+  Smile,
   Sparkles,
   Trash2,
   Undo2,
@@ -35,12 +39,19 @@ import {
   EXPORT_FORMAT_META,
   isEdited,
   PHOTO_PRESETS,
+  PRESET_GROUPS,
   PhotoEdits,
   PhotoPreset,
+  PhotoState,
   renderPhoto,
   remapCrop,
+  RETOUCH_LIP_SHADES,
+  RETOUCH_RADIUS_MAX,
+  RETOUCH_RADIUS_MIN,
   type CropRect,
   type ExportFormat,
+  type RetouchStroke,
+  type RetouchTool,
 } from './pipeline';
 import { clearSession, loadSession, saveSession, type PhotoSession } from './session';
 
@@ -60,11 +71,12 @@ type PhotoItem = {
   height: number;
   thumbUrl: string;
   edits: PhotoEdits;
-  past: PhotoEdits[];
-  future: PhotoEdits[];
+  strokes: RetouchStroke[];
+  past: PhotoState[];
+  future: PhotoState[];
 };
 
-type ToolId = 'filters' | 'adjust' | 'frame' | 'export';
+type ToolId = 'filters' | 'adjust' | 'beauty' | 'frame' | 'export';
 
 type CropDrag = {
   mode: 'move' | 'nw' | 'ne' | 'se' | 'sw';
@@ -78,9 +90,16 @@ type CropDrag = {
 
 const TOOLS: { id: ToolId; label: string; icon: typeof Wand2 }[] = [
   { id: 'filters', label: 'Bộ lọc', icon: Wand2 },
+  { id: 'beauty', label: 'Làm đẹp', icon: Sparkles },
   { id: 'adjust', label: 'Điều chỉnh', icon: SlidersHorizontal },
   { id: 'frame', label: 'Khung hình', icon: Crop },
   { id: 'export', label: 'Xuất ảnh', icon: Download },
+];
+
+const RETOUCH_BRUSHES: { tool: RetouchTool; label: string; hint: string; icon: typeof Wand2 }[] = [
+  { tool: 'heal', label: 'Tẩy mụn', hint: 'Chấm lên mụn, nốt đỏ để hoà vào da', icon: Bandage },
+  { tool: 'lip', label: 'Màu môi', hint: 'Quét nhẹ lên môi để tô màu', icon: Palette },
+  { tool: 'whiten', label: 'Trắng răng', hint: 'Quét lên răng để tẩy sáng', icon: Smile },
 ];
 
 const ASPECT_OPTIONS: { id: string; label: string; ratio: number | null }[] = [
@@ -144,6 +163,11 @@ function centeredAspectRect(ratio: number, viewW: number, viewH: number): CropRe
   return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
 }
 
+// Thanh "kích cỡ cọ" 6..100 → bán kính chuẩn hoá theo cạnh ngắn khung ảnh.
+function brushFraction(size: number): number {
+  return RETOUCH_RADIUS_MIN + (size / 100) * (RETOUCH_RADIUS_MAX - RETOUCH_RADIUS_MIN) * 0.62;
+}
+
 export default function PhotoStudioApp() {
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [activeId, setActiveId] = useState('');
@@ -161,13 +185,21 @@ export default function PhotoStudioApp() {
   const [toast, setToast] = useState('');
   const [notice, setNotice] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [retouchTool, setRetouchTool] = useState<RetouchTool | 'none'>('none');
+  const [brushSize, setBrushSize] = useState(34);
+  const [lipShade, setLipShade] = useState(RETOUCH_LIP_SHADES[0].hex);
+  const [brushPos, setBrushPos] = useState<{ x: number; y: number } | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageFrameRef = useRef<HTMLDivElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const stripInputRef = useRef<HTMLInputElement>(null);
-  const gestureRef = useRef<{ id: string; edits: PhotoEdits } | null>(null);
+  const gestureRef = useRef<{ id: string; state: PhotoState } | null>(null);
   const cropDragRef = useRef<CropDrag | null>(null);
+  const baseRenderRef = useRef<HTMLCanvasElement | null>(null);
+  const strokesRef = useRef<RetouchStroke[]>([]);
+  const paintStrokeRef = useRef<RetouchStroke | null>(null);
+  const repaintFrameRef = useRef<number>(0);
 
   const activeItem = useMemo(() => photos.find((item) => item.id === activeId) ?? null, [photos, activeId]);
   const editedCount = useMemo(() => photos.filter((item) => isEdited(item.edits)).length, [photos]);

@@ -1,16 +1,17 @@
 // HP Photo — "Tiếp tục chỉnh sửa" session store. The whole working set
-// (original blobs + edit history) lives in IndexedDB on the device, so the
-// user can close the tab and resume later. Nothing is ever uploaded.
+// (original blobs + edit history + retouch strokes) lives in IndexedDB on the
+// device, so the user can close the tab and resume later. Nothing is uploaded.
 
-import type { PhotoEdits } from './pipeline';
+import type { PhotoEdits, PhotoState, RetouchStroke } from './pipeline';
 
 export type SessionPhoto = {
   id: string;
   name: string;
   blob: Blob;
   edits: PhotoEdits;
-  past: PhotoEdits[];
-  future: PhotoEdits[];
+  strokes: RetouchStroke[];
+  past: PhotoState[];
+  future: PhotoState[];
 };
 
 export type PhotoSession = {

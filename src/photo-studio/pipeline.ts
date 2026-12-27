@@ -17,6 +17,8 @@ export type PhotoEdits = {
   sharpen: number; // 0..100
   vignette: number; // 0..100
   grain: number; // 0..100
+  smoothSkin: number; // 0..100, làm mịn da tần suất thấp
+  skinTone: number; // -100..100, lạnh → ấm hồng cho vùng da
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -38,6 +40,8 @@ export const DEFAULT_EDITS: PhotoEdits = {
   sharpen: 0,
   vignette: 0,
   grain: 0,
+  smoothSkin: 0,
+  skinTone: 0,
   rotate: 0,
   flipH: false,
   flipV: false,
@@ -48,25 +52,50 @@ export type PhotoPreset = {
   id: string;
   label: string;
   hint: string;
+  group: PresetGroupId;
   edits: Partial<Omit<PhotoEdits, 'rotate' | 'flipH' | 'flipV' | 'crop'>>;
 };
 
+export type PresetGroupId = 'tet' | 'studio' | 'core';
+
+// Thứ tự hiển thị nhóm preset — Tết xếp đầu vì mùa xuân đang gần.
+export const PRESET_GROUPS: { id: PresetGroupId; label: string; note: string }[] = [
+  { id: 'tet', label: 'Tết · Xuân ấm', note: 'Tông xuân cho ảnh chúc Tết, hoa đào, đèn lồng' },
+  { id: 'studio', label: 'Kiểu Lightroom', note: 'Màu nhẹ kiểu preset chỉnh màu chuyên nghiệp' },
+  { id: 'core', label: 'Cơ bản', note: 'Bộ lọc quen thuộc của HP Photo' },
+];
+
 // Presets only touch tone/color fields — geometry (rotate/flip/crop) survives.
 export const PHOTO_PRESETS: PhotoPreset[] = [
-  { id: 'original', label: 'Gốc', hint: 'Không áp dụng bộ lọc', edits: {} },
-  { id: 'crisp', label: 'Sáng nét', hint: 'Phơi sáng cân bằng, ảnh sạch', edits: { exposure: 12, contrast: 14, sharpen: 28 } },
-  { id: 'warm', label: 'Ánh vàng', hint: 'Tông ấm cho ảnh ngoài trời', edits: { temperature: 32, saturation: 8, brightness: 6, shadows: 10 } },
-  { id: 'cool', label: 'Trầm lạnh', hint: 'Tông lạnh, tối giản', edits: { temperature: -28, contrast: 10, saturation: -6 } },
-  { id: 'film', label: 'Phim retro', hint: 'Hạt film, viền tối nhẹ', edits: { temperature: 16, contrast: 12, saturation: -14, grain: 26, vignette: 20 } },
-  { id: 'mono', label: 'Đen trắng', hint: 'Tương phản đen trắng cổ điển', edits: { saturation: -100, contrast: 20, sharpen: 18 } },
-  { id: 'vivid', label: 'Rực rỡ', hint: 'Màu đậm cho ảnh sản phẩm', edits: { saturation: 30, contrast: 16, sharpen: 22, exposure: 6 } },
-  { id: 'soft', label: 'Mềm mại', hint: 'Tông sáng dịu, nền sáng bung', edits: { brightness: 10, contrast: -10, shadows: 24, highlights: -8 } },
-  { id: 'portrait', label: 'Chân dung', hint: 'Da sáng mịn, tông ấm nhẹ', edits: { temperature: 12, exposure: 8, shadows: 16, sharpen: 26, vignette: 14 } },
+  // ---- Tết · Xuân ấm ----
+  { id: 'tet-hoa-dao', label: 'Hoa đào', group: 'tet', hint: 'Hồng xuân dịu, da sáng ấm', edits: { temperature: 18, tint: 14, saturation: 10, brightness: 6, shadows: 14, vignette: 8, smoothSkin: 18 } },
+  { id: 'tet-den-long', label: 'Đèn lồng', group: 'tet', hint: 'Đêm Tết cam ấm, viền tối sâu', edits: { temperature: 30, exposure: -6, contrast: 18, saturation: 12, shadows: 10, vignette: 30, grain: 10 } },
+  { id: 'tet-may-man', label: 'May mắn', group: 'tet', hint: 'Đỏ — vàng rực cho ảnh chúc Tết', edits: { temperature: 24, tint: 8, saturation: 22, contrast: 14, sharpen: 20 } },
+  { id: 'tet-vang-xuan', label: 'Vàng xuân', group: 'tet', hint: 'Nắng xuân sáng vàng, bóng dịu', edits: { temperature: 26, exposure: 10, brightness: 8, shadows: 18, saturation: 8, smoothSkin: 12 } },
+  { id: 'tet-truyen-thong', label: 'Truyền thống', group: 'tet', hint: 'Đỏ trầm cổ điển, nghiêm trang', edits: { temperature: 14, contrast: 16, saturation: 14, highlights: -10, vignette: 18, grain: 8 } },
+  // ---- Kiểu Lightroom ----
+  { id: 'moody-teal', label: 'Moody Teal', group: 'studio', hint: 'Lạnh trầm, tương phản sâu', edits: { temperature: -20, tint: -6, saturation: -18, contrast: 22, highlights: -12, vignette: 16 } },
+  { id: 'teal-orange', label: 'Teal & Orange', group: 'studio', hint: 'Cam da nổi trên nền xanh ngả', edits: { temperature: 18, tint: 10, contrast: 20, saturation: 14, sharpen: 16 } },
+  { id: 'golden-hour', label: 'Hoàng hôn', group: 'studio', hint: 'Ánh vàng chiều muộn, bóng ấm', edits: { temperature: 34, tint: 6, brightness: 6, shadows: 20, saturation: 10 } },
+  { id: 'bright-airy', label: 'Sáng khí', group: 'studio', hint: 'Sáng bong, bóng nhè nhẹ', edits: { exposure: 14, contrast: -12, shadows: 30, highlights: -6, saturation: -4 } },
+  { id: 'cinematic', label: 'Điện ảnh', group: 'studio', hint: 'Tông phim điện ảnh, hạt nhẹ', edits: { contrast: 24, saturation: -8, temperature: -10, shadows: 8, grain: 18, vignette: 24 } },
+  { id: 'faded-film', label: 'Phim bạc', group: 'studio', hint: 'Film phai màu, hạt nổi bật', edits: { contrast: -8, saturation: -22, shadows: 22, highlights: -14, grain: 30, vignette: 12 } },
+  { id: 'noir', label: 'Noir', group: 'studio', hint: 'Đen trắng tương phản gắt', edits: { saturation: -100, contrast: 30, sharpen: 20, vignette: 26, grain: 16 } },
+  // ---- Cơ bản ----
+  { id: 'original', label: 'Gốc', group: 'core', hint: 'Không áp dụng bộ lọc', edits: {} },
+  { id: 'crisp', label: 'Sáng nét', group: 'core', hint: 'Phơi sáng cân bằng, ảnh sạch', edits: { exposure: 12, contrast: 14, sharpen: 28 } },
+  { id: 'warm', label: 'Ánh vàng', group: 'core', hint: 'Tông ấm cho ảnh ngoài trời', edits: { temperature: 32, saturation: 8, brightness: 6, shadows: 10 } },
+  { id: 'cool', label: 'Trầm lạnh', group: 'core', hint: 'Tông lạnh, tối giản', edits: { temperature: -28, contrast: 10, saturation: -6 } },
+  { id: 'film', label: 'Phim retro', group: 'core', hint: 'Hạt film, viền tối nhẹ', edits: { temperature: 16, contrast: 12, saturation: -14, grain: 26, vignette: 20 } },
+  { id: 'mono', label: 'Đen trắng', group: 'core', hint: 'Tương phản đen trắng cổ điển', edits: { saturation: -100, contrast: 20, sharpen: 18 } },
+  { id: 'vivid', label: 'Rực rỡ', group: 'core', hint: 'Màu đậm cho ảnh sản phẩm', edits: { saturation: 30, contrast: 16, sharpen: 22, exposure: 6 } },
+  { id: 'soft', label: 'Mềm mại', group: 'core', hint: 'Tông sáng dịu, nền sáng bung', edits: { brightness: 10, contrast: -10, shadows: 24, highlights: -8 } },
+  { id: 'portrait', label: 'Chân dung', group: 'core', hint: 'Da sáng mịn, tông ấm nhẹ', edits: { temperature: 12, exposure: 8, shadows: 16, sharpen: 26, vignette: 14, smoothSkin: 35, skinTone: 14 } },
 ];
 
 const PRESET_FIELDS: (keyof PhotoEdits)[] = [
   'exposure', 'brightness', 'contrast', 'saturation', 'temperature', 'tint',
-  'highlights', 'shadows', 'sharpen', 'vignette', 'grain',
+  'highlights', 'shadows', 'sharpen', 'vignette', 'grain', 'smoothSkin', 'skinTone',
 ];
 
 export function applyPreset(current: PhotoEdits, preset: PhotoPreset): PhotoEdits {
@@ -158,7 +187,7 @@ function sourceSize(source: PhotoSource): { width: number; height: number } {
 export function renderPhoto(
   source: PhotoSource,
   edits: PhotoEdits,
-  options: { maxLongEdge?: number; background?: string } = {},
+  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[] } = {},
 ): HTMLCanvasElement {
   const { width: sw, height: sh } = sourceSize(source);
   const swap = edits.rotate === 90 || edits.rotate === 270;
@@ -201,9 +230,12 @@ export function renderPhoto(
   }
 
   applyTone(ctx, outW, outH, edits);
+  applySkinTone(ctx, outW, outH, edits.skinTone);
+  applySkinSmoothing(ctx, outW, outH, edits.smoothSkin);
   if (edits.sharpen > 0) applySharpen(ctx, outW, outH, edits.sharpen / 100 * 0.5);
   if (edits.vignette > 0) applyVignette(ctx, outW, outH, edits.vignette / 100);
   if (edits.grain > 0) applyGrain(ctx, outW, outH, edits.grain / 100);
+  if (options.strokes && options.strokes.length > 0) applyRetouch(ctx, outW, outH, options.strokes);
   return out;
 }
 
@@ -305,6 +337,212 @@ function applyGrain(ctx: CanvasRenderingContext2D, width: number, height: number
   ctx.fillStyle = pattern;
   ctx.fillRect(0, 0, width, height);
   ctx.restore();
+}
+
+// ---- Làm đẹp: mịn da + tông màu da ----
+
+// Tách tần suất đơn giản: hoà bản làm mờ vào bản gốc theo mức chọn. Ở mức
+// nhỏ, chỉ vùng tần suất cao nhẹ bị làm mềm — da mịn còn mắt, miệng vẫn rõ.
+function applySkinSmoothing(ctx: CanvasRenderingContext2D, width: number, height: number, strength: number): void {
+  if (strength <= 0 || width < 4 || height < 4) return;
+  if (!('filter' in ctx)) return;
+  const blurRadius = Math.max(1.5, Math.min(width, height) * 0.0055 * (0.35 + strength / 100));
+  const scratch = getScratchCanvas(width, height);
+  if (!scratch) return;
+  const sctx = scratch.getContext('2d')!;
+  sctx.clearRect(0, 0, width, height);
+  sctx.filter = `blur(${blurRadius.toFixed(2)}px)`;
+  sctx.drawImage(ctx.canvas, 0, 0);
+  sctx.filter = 'none';
+  ctx.save();
+  ctx.globalAlpha = 0.3 + (strength / 100) * 0.45;
+  ctx.drawImage(scratch, 0, 0);
+  ctx.restore();
+}
+
+// Hábbt hồng ấm cho vùng da (r > b) — lượng dương: ấm hồng; lượng âm: lạnh,
+// giảm đỏ. Chỉ vùng giống tông da mới thay đổi rõ.
+function applySkinTone(ctx: CanvasRenderingContext2D, width: number, height: number, amount: number): void {
+  if (amount === 0 || width < 3 || height < 3) return;
+  const shift = amount / 100;
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const midLuma = 1 - Math.abs((r + g + b) / 3 - 168) / 168; // ưu tiên tông trung bình
+    const skinWeight = Math.min(1, Math.max(0, (r - b - 10) / 46)) * Math.min(1, Math.max(0, midLuma));
+    if (skinWeight <= 0.02) continue;
+    data[i] = clampByte(r + 26 * shift * skinWeight);
+    data[i + 1] = clampByte(g + 7 * shift * skinWeight);
+    data[i + 2] = clampByte(b - 13 * shift * skinWeight);
+  }
+  ctx.putImageData(imageData, 0, 0);
+}
+
+function clampByte(value: number): number {
+  return value < 0 ? 0 : value > 255 ? 255 : value;
+}
+
+// ---- Tẩy mụn / màu môi / trắng răng: nét cọ lưu vector, vẽ lại khi render ----
+
+export type RetouchTool = 'heal' | 'lip' | 'whiten';
+
+export type RetouchPoint = { x: number; y: number }; // chuẩn hoá theo khung ảnh đã cắt
+
+export type RetouchStroke = {
+  id: string;
+  tool: RetouchTool;
+  radius: number; // chuẩn hoá theo min(w,h) của khung ảnh, 0.004..0.06
+  shade?: string; // màu môi (hex), chỉ dùng cho tool 'lip'
+  points: RetouchPoint[];
+};
+
+export type PhotoState = {
+  edits: PhotoEdits;
+  strokes: RetouchStroke[];
+};
+
+export const RETOUCH_RADIUS_MIN = 0.004;
+export const RETOUCH_RADIUS_MAX = 0.06;
+
+export const RETOUCH_LIP_SHADES: { id: string; label: string; hex: string }[] = [
+  { id: 'do-tuoi', label: 'Đỏ tươi', hex: '#d43a4c' },
+  { id: 'do-tram', label: 'Đỏ trầm', hex: '#b23a48' },
+  { id: 'hong-dao', label: 'Hồng đào', hex: '#e8788a' },
+  { id: 'cam-dat', label: 'Cam đất', hex: '#c96a4f' },
+  { id: 'nau-go', label: 'Nâu gỗ', hex: '#8f5a54' },
+  { id: 'nude', label: 'Nude hồng', hex: '#b8766f' },
+];
+
+let scratchCanvas: HTMLCanvasElement | null = null;
+
+function getScratchCanvas(width: number, height: number): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
+  if (scratchCanvas.width !== width || scratchCanvas.height !== height) {
+    scratchCanvas.width = width;
+    scratchCanvas.height = height;
+  }
+  return scratchCanvas;
+}
+
+// Mặt nạ tròn mềm (solid ở giữa, mờ dần ra mép) dùng chung cho mọi nét cọ.
+function paintSoftMask(target: CanvasRenderingContext2D, x: number, y: number, radius: number): void {
+  const gradient = target.createRadialGradient(x, y, radius * 0.18, x, y, radius);
+  gradient.addColorStop(0, 'rgba(0,0,0,1)');
+  gradient.addColorStop(0.62, 'rgba(0,0,0,.82)');
+  gradient.addColorStop(1, 'rgba(0,0,0,0)');
+  target.fillStyle = gradient;
+  target.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function drawRetouchDab(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  radius: number,
+  tool: RetouchTool,
+  shade: string,
+): void {
+  if (radius < 1) return;
+  if (tool === 'heal') {
+    // Lấy vùng quanh nốt mụn, làm mờ mạnh rồi đè lại bằng mặt nạ mềm —
+    // nốt mụn hoà vào màu da quanh nó, giữ được sắc độ chung.
+    const pad = radius * 1.35;
+    const box = radius + pad;
+    const sample = getScratchCanvas(Math.ceil(box * 2), Math.ceil(box * 2));
+    if (!sample) return;
+    const sctx = sample.getContext('2d')!;
+    sctx.clearRect(0, 0, sample.width, sample.height);
+    sctx.filter = `blur(${(radius * 0.42).toFixed(2)}px)`;
+    sctx.drawImage(ctx.canvas, x - box, y - box, box * 2, box * 2, 0, 0, box * 2, box * 2);
+    sctx.filter = 'none';
+    sctx.globalCompositeOperation = 'destination-in';
+    paintSoftMask(sctx, box, box, radius);
+    sctx.globalCompositeOperation = 'source-over';
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(sample, x - box, y - box);
+    ctx.restore();
+    return;
+  }
+  if (tool === 'lip') {
+    ctx.save();
+    ctx.globalCompositeOperation = 'multiply';
+    ctx.globalAlpha = 0.42;
+    paintSoftColor(ctx, x, y, radius, shade);
+    ctx.globalCompositeOperation = 'soft-light';
+    ctx.globalAlpha = 0.34;
+    paintSoftColor(ctx, x, y, radius, shade);
+    ctx.restore();
+    return;
+  }
+  // whiten: khử màu + sáng nhẹ vùng chấm (răng, trắng mắt)
+  const pad = radius * 1.3;
+  const box = radius + pad;
+  const sample = getScratchCanvas(Math.ceil(box * 2), Math.ceil(box * 2));
+  if (!sample) return;
+  const sctx = sample.getContext('2d')!;
+  sctx.clearRect(0, 0, sample.width, sample.height);
+  sctx.filter = 'saturate(0.12) brightness(1.32)';
+  sctx.drawImage(ctx.canvas, x - box, y - box, box * 2, box * 2, 0, 0, box * 2, box * 2);
+  sctx.filter = 'none';
+  sctx.globalCompositeOperation = 'destination-in';
+  paintSoftMask(sctx, box, box, radius);
+  sctx.globalCompositeOperation = 'source-over';
+  ctx.save();
+  ctx.globalAlpha = 0.72;
+  ctx.drawImage(sample, x - box, y - box);
+  ctx.restore();
+}
+
+function paintSoftColor(ctx: CanvasRenderingContext2D, x: number, y: number, radius: number, shade: string): void {
+  const gradient = ctx.createRadialGradient(x, y, radius * 0.1, x, y, radius);
+  gradient.addColorStop(0, shade);
+  gradient.addColorStop(1, hexToTransparent(shade));
+  ctx.fillStyle = gradient;
+  ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2);
+}
+
+function hexToTransparent(hex: string): string {
+  const match = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!match) return 'rgba(0,0,0,0)';
+  const value = match[1];
+  const r = parseInt(value.slice(0, 2), 16);
+  const g = parseInt(value.slice(2, 4), 16);
+  const b = parseInt(value.slice(4, 6), 16);
+  return `rgba(${r},${g},${b},0)`;
+}
+
+// Vẽ toàn bộ nét retouch lên khung kết quả (preview hoặc bản xuất).
+function applyRetouch(ctx: CanvasRenderingContext2D, width: number, height: number, strokes: RetouchStroke[]): void {
+  const unit = Math.min(width, height);
+  for (const stroke of strokes) {
+    const radius = Math.max(1, stroke.radius * unit);
+    const shade = stroke.shade ?? RETOUCH_LIP_SHADES[0].hex;
+    const points = stroke.points;
+    if (points.length === 0) continue;
+    if (points.length === 1) {
+      drawRetouchDab(ctx, points[0].x * width, points[0].y * height, radius, stroke.tool, shade);
+      continue;
+    }
+    for (let index = 1; index < points.length; index++) {
+      const from = points[index - 1];
+      const to = points[index];
+      const x0 = from.x * width;
+      const y0 = from.y * height;
+      const x1 = to.x * width;
+      const y1 = to.y * height;
+      const dist = Math.hypot(x1 - x0, y1 - y0);
+      const steps = Math.max(1, Math.ceil(dist / (radius * 0.4)));
+      for (let step = 0; step <= steps; step++) {
+        const t = steps === 0 ? 0 : step / steps;
+        drawRetouchDab(ctx, x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, radius, stroke.tool, shade);
+      }
+    }
+  }
 }
 
 export const EXPORT_FORMATS = ['jpeg', 'png', 'webp'] as const;
