@@ -55,6 +55,8 @@ import {
   type RetouchTool,
 } from './pipeline';
 import { clearSession, loadSession, saveSession, type PhotoSession } from './session';
+import { resizeCanvasTo } from '../image-export';
+import { EXPORT_TIERS, TIER_LONG_EDGE, targetExportSize, type ExportTier } from '../resolution-presets';
 
 const MAX_PHOTOS = 12;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
@@ -112,12 +114,15 @@ const ASPECT_OPTIONS: { id: string; label: string; ratio: number | null }[] = [
   { id: '16:9', label: '16 : 9', ratio: 16 / 9 },
 ];
 
-const SIZE_OPTIONS: { value: number; label: string }[] = [
-  { value: 0, label: 'Giữ nguyên' },
-  { value: 2560, label: '2560 px' },
-  { value: 2048, label: '2048 px' },
-  { value: 1600, label: '1600 px' },
-  { value: 1080, label: '1080 px' },
+// Mức xuất theo công thức độ phân giải chung: Gốc hoặc 2K/4K/8K
+// (cạnh dài 2048/4096/8192 — đúng cặp px nếu ảnh đúng tỉ lệ chuẩn).
+type ExportSizeChoice = 'full' | ExportTier;
+
+const SIZE_OPTIONS: { value: ExportSizeChoice; label: string }[] = [
+  { value: 'full', label: 'Gốc' },
+  { value: '2K', label: '2K · 2048px' },
+  { value: '4K', label: '4K · 4096px' },
+  { value: '8K', label: '8K · 8192px' },
 ];
 
 function decodeImage(blob: Blob): Promise<{ bitmap: PhotoBitmap; width: number; height: number }> {
@@ -180,7 +185,7 @@ export default function PhotoStudioApp() {
   const [busy, setBusy] = useState('');
   const [exportFormat, setExportFormat] = useState<ExportFormat>('jpeg');
   const [exportQuality, setExportQuality] = useState(92);
-  const [exportSize, setExportSize] = useState(0);
+  const [exportSize, setExportSize] = useState<ExportSizeChoice>('full');
   const [restorable, setRestorable] = useState<PhotoSession | null>(null);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
   const [toast, setToast] = useState('');
@@ -699,15 +704,52 @@ export default function PhotoStudioApp() {
 
   // ---- Xuất ảnh ----
 
+  // Kích thước khung ảnh sau cắt/xoay — cơ sở tính công thức độ phân giải.
+  function croppedSize(item: PhotoItem): { width: number; height: number } {
+    const swap = item.edits.rotate === 90 || item.edits.rotate === 270;
+    const viewW = swap ? item.height : item.width;
+    const viewH = swap ? item.width : item.height;
+    return {
+      width: Math.max(1, Math.round(item.edits.crop.w * viewW)),
+      height: Math.max(1, Math.round(item.edits.crop.h * viewH)),
+    };
+  }
+
+  function exportDimsLabel(item: PhotoItem): string {
+    if (exportSize === 'full') return `Bản xuất: nguyên gốc ${item.width} × ${item.height} px`;
+    const size = croppedSize(item);
+    const target = targetExportSize(size.width, size.height, exportSize);
+    const ratio = target.ratio ? ` · ${target.ratio}` : ' · giữ tỉ lệ gốc';
+    return `Bản xuất: ${target.width} × ${target.height} px${ratio}`;
+  }
+
   async function renderExportBlob(item: PhotoItem): Promise<Blob | null> {
     const meta = EXPORT_FORMAT_META[exportFormat];
+    const tier = exportSize === 'full' ? null : exportSize;
+    const size = croppedSize(item);
+    // Đầu tiên render ở kích thước gốc hoặc thu về cạnh dài của mức (không phóng
+    // to trong pipeline — chất lượng phóng to xử lý riêng bên dưới).
     const canvas = renderPhoto(item.bitmap, item.edits, {
-      maxLongEdge: exportSize,
+      maxLongEdge: tier ? Math.min(TIER_LONG_EDGE[tier], Math.max(size.width, size.height)) : 0,
       background: exportFormat === 'jpeg' ? '#ffffff' : undefined,
       strokes: item.strokes,
     });
+    let out = canvas;
+    if (tier) {
+      // Đúng công thức: đúng cặp px nếu ảnh đúng tỉ lệ chuẩn, ngược lại giữ
+      // tỉ lệ gốc với cạnh dài 2048/4096/8192. Ảnh nhỏ hơn mức chọn được phóng
+      // to từng bước ×2; thiếu RAM (8K trên máy yếu) thì giữ kích thước gốc.
+      const target = targetExportSize(size.width, size.height, tier);
+      if (target.width !== out.width || target.height !== out.height) {
+        try {
+          out = resizeCanvasTo(out, target.width, target.height);
+        } catch {
+          out = canvas;
+        }
+      }
+    }
     return new Promise((resolve) => {
-      canvas.toBlob(
+      out.toBlob(
         (blob) => resolve(blob),
         meta.mime,
         meta.qualityAware ? exportQuality / 100 : undefined,
@@ -1095,7 +1137,7 @@ export default function PhotoStudioApp() {
                     <EditSlider label="Chất lượng nén" value={exportQuality} min={50} max={100} onBegin={() => undefined} onChange={setExportQuality} onCommit={() => undefined} />
                   )}
                   <label className="photo-field">
-                    <span>Kích thước (cạnh dài)</span>
+                    <span>Độ phân giải xuất</span>
                     <div className="photo-field-options">
                       {SIZE_OPTIONS.map((option) => (
                         <button
@@ -1106,6 +1148,7 @@ export default function PhotoStudioApp() {
                       ))}
                     </div>
                   </label>
+                  <p className="photo-export-note photo-export-dims">{exportDimsLabel(activeItem)}</p>
                   <div className="photo-export-actions">
                     <button className="photo-primary-button" onClick={() => void exportActive()} disabled={Boolean(busy)}>
                       {busy.startsWith('Đang xuất') ? <Loader2 className="spin" size={15} /> : <Download size={15} />}
@@ -1115,7 +1158,7 @@ export default function PhotoStudioApp() {
                       <Download size={15} />Tải tất cả ({photos.length})
                     </button>
                   </div>
-                  <p className="photo-export-note">Tên file bắt đầu bằng “hp-photo-”. Ảnh xuất đúng như bản xem trước.</p>
+                  <p className="photo-export-note">Tên file bắt đầu bằng “hp-photo-”. Mức 8K cần máy mạnh — thiếu RAM sẽ tự xuất kích thước gốc.</p>
                 </div>
               )}
 

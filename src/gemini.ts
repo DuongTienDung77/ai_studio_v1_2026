@@ -11,6 +11,8 @@ export type GenerateImageArgs = {
   apiKey: string;
   model: string;
   aspectRatio: string;
+  // Mức chất lượng xin từ API: '2K' hoặc '4K' (mức 8K phóng to phía client).
+  imageSize?: '1K' | '2K' | '4K';
   identity: InlineImage;
   outfits: InlineImage[];
   pose: InlineImage;
@@ -92,28 +94,37 @@ export async function generateFashionImage(args: GenerateImageArgs): Promise<str
     args.extraNote?.trim() ? `Additional art direction from the user: ${args.extraNote.trim()}` : '',
   ].filter(Boolean).join('\n\n');
 
-  const response = await fetch(ENDPOINT, {
+  const buildBody = (imageSize: string) => JSON.stringify({
+    model: args.model,
+    input: [
+      { type: 'text', text: prompt },
+      ...imageInputs,
+    ],
+    response_format: {
+      type: 'image',
+      mime_type: 'image/jpeg',
+      aspect_ratio: args.aspectRatio,
+      image_size: imageSize,
+    },
+  });
+
+  const post = (body: string) => fetch(ENDPOINT, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-goog-api-key': args.apiKey,
     },
-    body: JSON.stringify({
-      model: args.model,
-      input: [
-        { type: 'text', text: prompt },
-        ...imageInputs,
-      ],
-      response_format: {
-        type: 'image',
-        mime_type: 'image/jpeg',
-        aspect_ratio: args.aspectRatio,
-        image_size: '1K',
-      },
-    }),
+    body,
   });
 
+  const requestedSize = args.imageSize ?? '1K';
+  let response = await post(buildBody(requestedSize));
   let interaction = await readResponse(response);
+  if (!response.ok && response.status === 400 && requestedSize !== '1K') {
+    // Một số model không hỗ trợ 2K/4K — thử lại ở mức 1K rồi phóng to phía client.
+    response = await post(buildBody('1K'));
+    interaction = await readResponse(response);
+  }
   if (!response.ok) {
     throw apiError(response, interaction);
   }

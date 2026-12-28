@@ -32,6 +32,8 @@ import { loadPoseAtlas, loadPoseReference, POSE_ATLAS_BASE, type PoseAtlasItem }
 import { buildCharacterStyleNote, characterCategoryLabel, characterPromptSuggestions, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
 import { MAX_BATCH_POSES, MAX_OUTFIT_IMAGES, toggleSelection, validateImage } from './selection';
 import { compressToInlineImage } from './image-utils';
+import { downloadImageAtTier } from './image-export';
+import { EXPORT_TIERS, TIER_LONG_EDGE, type ExportTier } from './resolution-presets';
 
 type Language = 'vi' | 'en' | 'ko';
 type LocalImage = { id: string; file: File; url: string };
@@ -108,6 +110,8 @@ const copy = {
     creating: 'Đang xử lý…',
     chooseModel: 'Mô hình Gemini',
     aspect: 'Tỷ lệ ảnh',
+    exportRes: 'Độ phân giải xuất',
+    tierFallback: 'Máy không đủ bộ nhớ cho mức này — đã tải bản gốc.',
     shotsLabel: 'Ảnh mỗi tư thế',
     saveSettings: 'Lưu bộ cài đặt',
     settingsSavedToast: 'Đã lưu bộ cài đặt trên thiết bị này',
@@ -208,6 +212,8 @@ const copy = {
     creating: 'Creating…',
     chooseModel: 'Gemini model',
     aspect: 'Image ratio',
+    exportRes: 'Export resolution',
+    tierFallback: 'Not enough memory for this tier — saved the original instead.',
     shotsLabel: 'Shots per pose',
     saveSettings: 'Save this setup',
     settingsSavedToast: 'Setup saved on this device',
@@ -308,6 +314,8 @@ const copy = {
     creating: '생성 중…',
     chooseModel: 'Gemini 모델',
     aspect: '이미지 비율',
+    exportRes: '내보내기 해상도',
+    tierFallback: '이 수준에는 메모리가 부족하여 원본을 저장했습니다.',
     shotsLabel: '포즈당 이미지 수',
     saveSettings: '설정 저장',
     settingsSavedToast: '이 기기에 설정을 저장했습니다',
@@ -374,6 +382,7 @@ function seriesLabel(series: string, lang: Language) {
 type SavedSetup = {
   model?: string;
   aspect?: string;
+  tier?: string;
   shots?: number;
   artDirection?: string;
   poseIds?: string[];
@@ -390,6 +399,10 @@ function readSavedSetup(): SavedSetup | null {
   } catch {
     return null;
   }
+}
+
+function resultFilename(result: ResultItem): string {
+  return `han-phong-ai-${result.pose.poseCode}-${result.pose.angle}${result.shot > 1 ? `-${result.shot}` : ''}.jpg`;
 }
 
 export default function App() {
@@ -446,6 +459,10 @@ export default function App() {
   const [shotsPerPose, setShotsPerPose] = useState(() => {
     const saved = readSavedSetup()?.shots;
     return typeof saved === 'number' && Number.isInteger(saved) && saved >= 1 && saved <= 4 ? saved : 1;
+  });
+  const [exportTier, setExportTier] = useState<ExportTier>(() => {
+    const saved = readSavedSetup()?.tier;
+    return saved === '4K' || saved === '8K' ? saved : '2K';
   });
   const [artDirection, setArtDirection] = useState(() => readSavedSetup()?.artDirection ?? '');
   const [notice, setNotice] = useState('');
@@ -655,6 +672,7 @@ export default function App() {
     const setup: SavedSetup = {
       model,
       aspect,
+      tier: exportTier,
       shots: shotsPerPose,
       artDirection,
       poseIds: selectedPoseIds,
@@ -713,6 +731,8 @@ export default function App() {
             apiKey,
             model,
             aspectRatio: aspect,
+            // Xin đúng mức từ API; mức 8K xin 4K rồi phóng to phía client.
+            imageSize: exportTier === '2K' ? '2K' : '4K',
             identity,
             outfits: outfitImages,
             pose: poseImage,
@@ -733,6 +753,13 @@ export default function App() {
       setActivePoseId('');
       setRunning(false);
     }
+  }
+
+  // Tải ảnh ở mức độ phân giải đã chọn (2K/4K/8K) theo công thức chung.
+  async function handleTierDownload(url: string | undefined, filename: string) {
+    if (!url) return;
+    const outcome = await downloadImageAtTier(url, filename, exportTier);
+    if (outcome === 'fallback') setToast(t.tierFallback);
   }
 
   async function copyBank() {
@@ -971,12 +998,12 @@ export default function App() {
                     {results.map((result) => (
                       <article className={`result-card ${result.status}`} key={result.id}>
                         {result.url ? <div className="result-image-wrap"><img src={result.url} alt={`${result.pose.poseCode} fashion result`} />
-                          <a className="download-float" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}${result.shot > 1 ? `-${result.shot}` : ''}.jpg`} title={t.download}><ArrowDownToLine size={16} /></a>
+                          <button type="button" className="download-float" onClick={() => void handleTierDownload(result.url, resultFilename(result))} title={t.download}><ArrowDownToLine size={16} /></button>
                         </div> : <div className="result-placeholder">
                           {result.status === 'working' ? <><Loader2 className="spin" size={24} /><span>{activePoseId === result.pose.id ? t.generating : t.waiting}</span></> : <><CircleAlert size={24} /><span>{t.failed}</span></>}
                         </div>}
                         <div className="result-meta"><div><strong>{result.pose.poseCode}{result.shot > 1 ? ` · #${result.shot}` : ''}</strong><span>{angleLabel(result.pose.angle, language)}</span></div>
-                          {result.status === 'done' && result.url && <a className="download-link" href={result.url} download={`han-phong-ai-${result.pose.poseCode}-${result.pose.angle}${result.shot > 1 ? `-${result.shot}` : ''}.jpg`}><ArrowDownToLine size={13} />{t.download}</a>}
+                          {result.status === 'done' && result.url && <button type="button" className="download-link" onClick={() => void handleTierDownload(result.url, resultFilename(result))}><ArrowDownToLine size={13} />{t.download}</button>}
                           {result.status === 'error' && <span className="result-error" title={result.error}>{result.error || t.failed}</span>}
                         </div>
                       </article>
@@ -994,6 +1021,9 @@ export default function App() {
                   </select><ChevronDown size={14} /></span></label>
                   <label className="setting-control ratio-setting"><span>{t.aspect}</span><span className="select-wrap"><select value={aspect} onChange={(event) => setAspect(event.target.value)}>
                     <option value="3:4">3:4</option><option value="2:3">2:3</option><option value="4:5">4:5</option><option value="1:1">1:1</option>
+                  </select><ChevronDown size={14} /></span></label>
+                  <label className="setting-control ratio-setting"><span>{t.exportRes}</span><span className="select-wrap"><select value={exportTier} onChange={(event) => setExportTier(event.target.value as ExportTier)} aria-label={t.exportRes}>
+                    {EXPORT_TIERS.map((tier) => <option key={tier} value={tier}>{tier} · {TIER_LONG_EDGE[tier]}px</option>)}
                   </select><ChevronDown size={14} /></span></label>
                   <label className="setting-control ratio-setting"><span>{t.shotsLabel}</span><span className="select-wrap"><select value={shotsPerPose} onChange={(event) => setShotsPerPose(Number(event.target.value))} aria-label={t.shotsLabel}>
                     <option value={1}>1</option><option value={2}>2</option><option value={3}>3</option><option value={4}>4</option>
