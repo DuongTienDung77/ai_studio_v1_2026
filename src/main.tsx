@@ -9,3 +9,11 @@ createRoot(document.getElementById('root')!).render(
     <App />
   </React.StrictMode>,
 );
+
+// PWA: đăng ký service worker chỉ ở bản production để nút "Cài app" hoạt động
+// và ứng dụng mở được offline. Lỗi đăng ký không ảnh hưởng trang.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => undefined);
+  });
+}

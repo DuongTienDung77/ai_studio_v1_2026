@@ -27,6 +27,7 @@ import {
 import { generateFashionImage, IMAGE_MODELS } from './gemini';
 import AiStudioApp from './ai-studio/AiStudioApp';
 import PhotoStudioApp from './photo-studio/PhotoStudioApp';
+import InstallAppButton from './InstallAppButton';
 import { loadPoseAtlas, loadPoseReference, POSE_ATLAS_BASE, type PoseAtlasItem } from './pose-atlas';
 import { buildCharacterStyleNote, characterCategoryLabel, characterPromptSuggestions, loadCharacterAtlas, loadCharacterReference, CHARACTER_GALLERY_URL, type CharacterAtlasItem } from './character-atlas';
 import { MAX_BATCH_POSES, MAX_OUTFIT_IMAGES, toggleSelection, validateImage } from './selection';
@@ -756,12 +757,12 @@ export default function App() {
           <span className="brand-wordmark"><strong>HÀN PHONG</strong><small>AI FASHION STUDIO</small></span>
         </a>
         <div className="topbar-note"><span className="live-dot" />{t.topLabel}</div>
-        <div className="topbar-actions">
-          <div className="app-tabs" role="tablist" aria-label="Ứng dụng">
-            <button className={activeAppTab === 'fashion' ? 'active' : ''} onClick={() => switchAppTab('fashion')} role="tab" aria-selected={activeAppTab === 'fashion'}>Hàn Phong AI</button>
-            <button className={activeAppTab === 'ai-studio' ? 'active' : ''} onClick={() => switchAppTab('ai-studio')} role="tab" aria-selected={activeAppTab === 'ai-studio'}>Ai studio</button>
-            <button className={activeAppTab === 'photo' ? 'active' : ''} onClick={() => switchAppTab('photo')} role="tab" aria-selected={activeAppTab === 'photo'}>HP Photo</button>
-          </div>
+        <nav className="app-tabs" role="tablist" aria-label="Ứng dụng">
+          <button className={activeAppTab === 'fashion' ? 'active' : ''} onClick={() => switchAppTab('fashion')} role="tab" aria-selected={activeAppTab === 'fashion'}>Hàn Phong AI</button>
+          <button className={activeAppTab === 'ai-studio' ? 'active' : ''} onClick={() => switchAppTab('ai-studio')} role="tab" aria-selected={activeAppTab === 'ai-studio'}>Ai studio</button>
+          <button className={activeAppTab === 'photo' ? 'active' : ''} onClick={() => switchAppTab('photo')} role="tab" aria-selected={activeAppTab === 'photo'}>HP Photo</button>
+        </nav>
+        <div className="topbar-right">
           <div className="language-switch" aria-label="Language">
             {(['vi', 'en', 'ko'] as const).map((code) => (
               <button key={code} className={language === code ? 'active' : ''} onClick={() => setLanguage(code)} aria-pressed={language === code}>
@@ -769,6 +770,7 @@ export default function App() {
               </button>
             ))}
           </div>
+          <InstallAppButton />
           <button className={`key-status ${keySaved ? 'is-saved' : ''}`} onClick={() => { setDraftKey(apiKey); setKeyDialog(true); }}>
             <span className="key-led" />
             <span>{keySaved ? t.keyReady : t.keyMissing}</span>

@@ -517,7 +517,7 @@ function hexToTransparent(hex: string): string {
 }
 
 // Vẽ toàn bộ nét retouch lên khung kết quả (preview hoặc bản xuất).
-function applyRetouch(ctx: CanvasRenderingContext2D, width: number, height: number, strokes: RetouchStroke[]): void {
+export function applyRetouch(ctx: CanvasRenderingContext2D, width: number, height: number, strokes: RetouchStroke[]): void {
   const unit = Math.min(width, height);
   for (const stroke of strokes) {
     const radius = Math.max(1, stroke.radius * unit);

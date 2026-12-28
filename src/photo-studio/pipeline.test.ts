@@ -5,8 +5,13 @@ import {
   DEFAULT_EDITS,
   isEdited,
   PHOTO_PRESETS,
+  PRESET_GROUPS,
+  RETOUCH_LIP_SHADES,
+  RETOUCH_RADIUS_MAX,
+  RETOUCH_RADIUS_MIN,
   remapCrop,
   type PhotoEdits,
+  type RetouchStroke,
 } from './pipeline';
 
 function withEdits(patch: Partial<PhotoEdits>): PhotoEdits {
@@ -71,5 +76,68 @@ describe('isEdited', () => {
     expect(isEdited(withEdits({ rotate: 90 }))).toBe(true);
     expect(isEdited(withEdits({ crop: { x: 0.1, y: 0, w: 1, h: 1 } }))).toBe(true);
     expect(isEdited(withEdits({ preset: 'film' }))).toBe(true);
+    expect(isEdited(withEdits({ smoothSkin: 30 }))).toBe(true);
+    expect(isEdited(withEdits({ skinTone: -20 }))).toBe(true);
+  });
+});
+
+describe('preset mới (Tết + Lightroom)', () => {
+  it('id duy nhất, có nhóm hợp lệ, thông số trong khoảng cho phép', () => {
+    const ids = new Set(PHOTO_PRESETS.map((preset) => preset.id));
+    expect(ids.size).toBe(PHOTO_PRESETS.length);
+    const groupIds = new Set(PRESET_GROUPS.map((group) => group.id));
+    for (const preset of PHOTO_PRESETS) {
+      expect(groupIds.has(preset.group)).toBe(true);
+      for (const [field, value] of Object.entries(preset.edits)) {
+        if (field === 'smoothSkin' || field === 'sharpen' || field === 'vignette' || field === 'grain') {
+          expect(value as number).toBeGreaterThanOrEqual(0);
+          expect(value as number).toBeLessThanOrEqual(100);
+        } else {
+          expect(Math.abs(value as number)).toBeLessThanOrEqual(100);
+        }
+      }
+    }
+  });
+
+  it('mỗi nhóm đều có preset và nhóm Tết có 5 kiểu', () => {
+    for (const group of PRESET_GROUPS) {
+      expect(PHOTO_PRESETS.some((preset) => preset.group === group.id)).toBe(true);
+    }
+    expect(PHOTO_PRESETS.filter((preset) => preset.group === 'tet')).toHaveLength(5);
+  });
+
+  it('preset Chân dung bật sẵn mịn da + tông da, applyPreset giữ hình học', () => {
+    const portrait = PHOTO_PRESETS.find((preset) => preset.id === 'portrait')!;
+    expect(portrait.edits.smoothSkin).toBeGreaterThan(0);
+    const current = withEdits({ rotate: 90, crop: { x: 0.2, y: 0.2, w: 0.5, h: 0.5 }, contrast: 40 });
+    const next = applyPreset(current, portrait);
+    expect(next.smoothSkin).toBe(portrait.edits.smoothSkin);
+    expect(next.rotate).toBe(90);
+    expect(next.crop).toEqual(current.crop);
+  });
+});
+
+describe('retouch (tẩy mụn / màu môi / trắng răng)', () => {
+  it('khoảng bán kính cọ hợp lệ và màu môi là hex hợp lệ, không trùng', () => {
+    expect(RETOUCH_RADIUS_MIN).toBeGreaterThan(0);
+    expect(RETOUCH_RADIUS_MAX).toBeGreaterThan(RETOUCH_RADIUS_MIN);
+    const hexes = new Set(RETOUCH_LIP_SHADES.map((shade) => shade.hex.toLowerCase()));
+    expect(hexes.size).toBe(RETOUCH_LIP_SHADES.length);
+    for (const shade of RETOUCH_LIP_SHADES) {
+      expect(/^#[0-9a-f]{6}$/i.test(shade.hex)).toBe(true);
+    }
+  });
+
+  it('nét cọ lưu đủ dữ liệu để vẽ lại ở mọi độ phân giải', () => {
+    const stroke: RetouchStroke = {
+      id: 's1',
+      tool: 'lip',
+      radius: 0.02,
+      shade: RETOUCH_LIP_SHADES[0].hex,
+      points: [{ x: 0.5, y: 0.6 }],
+    };
+    expect(stroke.radius).toBeGreaterThanOrEqual(RETOUCH_RADIUS_MIN);
+    expect(stroke.radius).toBeLessThanOrEqual(RETOUCH_RADIUS_MAX);
+    expect(stroke.points[0].x).toBeLessThanOrEqual(1);
   });
 });

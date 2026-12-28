@@ -34,6 +34,7 @@ import {
 } from 'lucide-react';
 import {
   applyPreset,
+  applyRetouch,
   clampCrop,
   DEFAULT_EDITS,
   EXPORT_FORMAT_META,
@@ -202,7 +203,7 @@ export default function PhotoStudioApp() {
   const repaintFrameRef = useRef<number>(0);
 
   const activeItem = useMemo(() => photos.find((item) => item.id === activeId) ?? null, [photos, activeId]);
-  const editedCount = useMemo(() => photos.filter((item) => isEdited(item.edits)).length, [photos]);
+  const editedCount = useMemo(() => photos.filter((item) => isEdited(item.edits) || item.strokes.length > 0).length, [photos]);
 
   useEffect(() => {
     let active = true;
@@ -224,7 +225,7 @@ export default function PhotoStudioApp() {
       const session: PhotoSession = {
         savedAt: Date.now(),
         activeId,
-        photos: photos.map((item) => ({ id: item.id, name: item.name, blob: item.blob, edits: item.edits, past: item.past, future: item.future })),
+        photos: photos.map((item) => ({ id: item.id, name: item.name, blob: item.blob, edits: item.edits, strokes: item.strokes, past: item.past, future: item.future })),
       };
       saveSession(session)
         .then(() => setSaveState('saved'))
@@ -234,9 +235,11 @@ export default function PhotoStudioApp() {
   }, [photos, activeId]);
 
   // Vẽ canvas: chỉnh sửa bản thường, bản gốc khi giữ nút so sánh, khung đầy
-  // đủ khi đang cắt ảnh.
+  // đủ khi đang cắt ảnh. Bản nền chưa có nét cọ được giữ lại (baseRenderRef)
+  // để vẽ nét retouch mới nhanh trong lúc đang kéo cọ.
   useEffect(() => {
     if (!activeItem || !canvasRef.current) return;
+    strokesRef.current = activeItem.strokes;
     const frame = window.requestAnimationFrame(() => {
       const canvas = canvasRef.current;
       if (!canvas) return;
@@ -245,15 +248,21 @@ export default function PhotoStudioApp() {
         canvas.width = plain.width;
         canvas.height = plain.height;
         canvas.getContext('2d')!.drawImage(plain, 0, 0);
+        baseRenderRef.current = null;
         return;
       }
       const edits: PhotoEdits = cropMode && cropDraft
         ? { ...activeItem.edits, crop: { x: 0, y: 0, w: 1, h: 1 } }
         : activeItem.edits;
-      const rendered = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX });
-      canvas.width = rendered.width;
-      canvas.height = rendered.height;
-      canvas.getContext('2d')!.drawImage(rendered, 0, 0);
+      // Nét retouch tính theo khung đã cắt — tạm ẩn khi đang xem khung cắt.
+      const strokes: RetouchStroke[] = cropMode ? [] : activeItem.strokes;
+      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX });
+      baseRenderRef.current = base;
+      canvas.width = base.width;
+      canvas.height = base.height;
+      const ctx = canvas.getContext('2d')!;
+      ctx.drawImage(base, 0, 0);
+      if (strokes.length > 0) applyRetouch(ctx, base.width, base.height, strokes);
     });
     return () => window.cancelAnimationFrame(frame);
   }, [activeItem, showOriginal, cropMode, cropDraft]);
@@ -262,13 +271,17 @@ export default function PhotoStudioApp() {
     setToast(message);
   }
 
-  function pushHistory(id: string, snapshot: PhotoEdits) {
+  function snapshotState(item: PhotoItem): PhotoState {
+    return { edits: item.edits, strokes: item.strokes };
+  }
+
+  function pushHistory(id: string, snapshot: PhotoState) {
     setPhotos((current) => current.map((item) => item.id === id
       ? { ...item, past: [...item.past.slice(-39), snapshot], future: [] }
       : item));
   }
 
-  function patchActiveEdits(patch: Partial<PhotoEdits>, historySnapshot?: PhotoEdits) {
+  function patchActiveEdits(patch: Partial<PhotoEdits>, historySnapshot?: PhotoState) {
     if (!activeItem) return;
     if (historySnapshot) pushHistory(activeItem.id, historySnapshot);
     const id = activeItem.id;
@@ -277,17 +290,26 @@ export default function PhotoStudioApp() {
       : item));
   }
 
+  function patchActiveStrokes(strokes: RetouchStroke[], historySnapshot?: PhotoState) {
+    if (!activeItem) return;
+    if (historySnapshot) pushHistory(activeItem.id, historySnapshot);
+    const id = activeItem.id;
+    setPhotos((current) => current.map((item) => item.id === id
+      ? { ...item, strokes }
+      : item));
+  }
+
   function beginGesture() {
     if (!activeItem) return;
-    gestureRef.current = { id: activeItem.id, edits: activeItem.edits };
+    gestureRef.current = { id: activeItem.id, state: snapshotState(activeItem) };
   }
 
   function endGesture() {
     const gesture = gestureRef.current;
     gestureRef.current = null;
     if (!gesture || !activeItem || gesture.id !== activeItem.id) return;
-    if (JSON.stringify(gesture.edits) === JSON.stringify(activeItem.edits)) return;
-    pushHistory(gesture.id, gesture.edits);
+    if (JSON.stringify(gesture.state) === JSON.stringify(snapshotState(activeItem))) return;
+    pushHistory(gesture.id, gesture.state);
   }
 
   function updateActive(patch: Partial<PhotoEdits>) {
@@ -307,8 +329,9 @@ export default function PhotoStudioApp() {
       return {
         ...item,
         past: item.past.slice(0, -1),
-        future: [...item.future, item.edits],
-        edits: previous,
+        future: [...item.future, snapshotState(item)],
+        edits: previous.edits,
+        strokes: previous.strokes,
       };
     }));
   }
@@ -321,19 +344,35 @@ export default function PhotoStudioApp() {
       const next = item.future[item.future.length - 1];
       return {
         ...item,
-        past: [...item.past, item.edits],
+        past: [...item.past, snapshotState(item)],
         future: item.future.slice(0, -1),
-        edits: next,
+        edits: next.edits,
+        strokes: next.strokes,
       };
     }));
   }
 
   function resetEdits() {
     if (!activeItem) return;
-    patchActiveEdits({ ...DEFAULT_EDITS, crop: { ...DEFAULT_EDITS.crop } }, activeItem.edits);
+    pushHistory(activeItem.id, snapshotState(activeItem));
+    const id = activeItem.id;
+    setPhotos((current) => current.map((item) => item.id === id
+      ? { ...item, edits: { ...DEFAULT_EDITS, crop: { ...DEFAULT_EDITS.crop } }, strokes: [] }
+      : item));
     setCropMode(false);
     setCropDraft(null);
     flash('Đã đặt lại toàn bộ chỉnh sửa');
+  }
+
+  function commitStroke(stroke: RetouchStroke) {
+    if (!activeItem) return;
+    patchActiveStrokes([...activeItem.strokes, stroke], snapshotState(activeItem));
+  }
+
+  function clearStrokes() {
+    if (!activeItem || activeItem.strokes.length === 0) return;
+    patchActiveStrokes([], snapshotState(activeItem));
+    flash('Đã xoá các nét đã vẽ');
   }
 
   async function acceptFiles(files: FileList | File[] | null): Promise<void> {
@@ -359,6 +398,7 @@ export default function PhotoStudioApp() {
           height: decoded.height,
           thumbUrl: URL.createObjectURL(file),
           edits: { ...DEFAULT_EDITS, crop: { ...DEFAULT_EDITS.crop } },
+          strokes: [],
           past: [],
           future: [],
         });
@@ -395,6 +435,21 @@ export default function PhotoStudioApp() {
   async function restoreSession() {
     if (!restorable) return;
     setBusy('Đang khôi phục phiên…');
+    // Phiên lưu từ bản cũ có thể thiếu strokes hoặc past/future dạng PhotoEdits
+    // — chuẩn hoá về PhotoState, dữ liệu lỗi thì bỏ qua từng phần.
+    const toState = (entry: unknown): PhotoState => {
+      const value = (entry ?? {}) as Partial<PhotoState> & Partial<PhotoEdits>;
+      if (value.edits) {
+        return {
+          edits: { ...DEFAULT_EDITS, ...value.edits, crop: clampCrop(value.edits.crop ?? DEFAULT_EDITS.crop) },
+          strokes: Array.isArray(value.strokes) ? value.strokes : [],
+        };
+      }
+      return {
+        edits: { ...DEFAULT_EDITS, ...(value as PhotoEdits), crop: clampCrop((value as PhotoEdits).crop ?? DEFAULT_EDITS.crop) },
+        strokes: [],
+      };
+    };
     const restored: PhotoItem[] = [];
     for (const record of restorable.photos) {
       try {
@@ -408,8 +463,9 @@ export default function PhotoStudioApp() {
           height: decoded.height,
           thumbUrl: URL.createObjectURL(record.blob),
           edits: { ...DEFAULT_EDITS, ...record.edits, crop: clampCrop(record.edits?.crop ?? DEFAULT_EDITS.crop) },
-          past: Array.isArray(record.past) ? record.past : [],
-          future: Array.isArray(record.future) ? record.future : [],
+          strokes: Array.isArray(record.strokes) ? record.strokes : [],
+          past: Array.isArray(record.past) ? record.past.map(toState) : [],
+          future: Array.isArray(record.future) ? record.future.map(toState) : [],
         });
       } catch {
         // Ảnh lỗi trong phiên cũ — bỏ qua.
@@ -435,12 +491,12 @@ export default function PhotoStudioApp() {
     if (!activeItem) return;
     const next = ((activeItem.edits.rotate + direction * 90 + 360) % 360) as PhotoEdits['rotate'];
     const change = direction === 1 ? (next === 90 ? 'rot90' : next === 180 ? 'rot180' : 'rot270') : (next === 0 ? 'rot90' : next === 90 ? 'rot270' : 'rot180');
-    patchActiveEdits({ rotate: next, crop: remapCrop(activeItem.edits.crop, change) }, activeItem.edits);
+    patchActiveEdits({ rotate: next, crop: remapCrop(activeItem.edits.crop, change) }, snapshotState(activeItem));
   }
 
   function flipPhoto(axis: 'h' | 'v') {
     if (!activeItem) return;
-    const snapshot = activeItem.edits;
+    const snapshot = snapshotState(activeItem);
     if (axis === 'h') {
       patchActiveEdits({ flipH: !activeItem.edits.flipH, crop: remapCrop(activeItem.edits.crop, 'flipH') }, snapshot);
     } else {
@@ -473,7 +529,7 @@ export default function PhotoStudioApp() {
 
   function applyCrop() {
     if (!activeItem || !cropDraft) return;
-    patchActiveEdits({ crop: clampCrop(cropDraft) }, activeItem.edits);
+    patchActiveEdits({ crop: clampCrop(cropDraft) }, snapshotState(activeItem));
     setCropMode(false);
     setCropDraft(null);
     setTool('adjust');
@@ -544,6 +600,103 @@ export default function PhotoStudioApp() {
     try { (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId); } catch { /* already released */ }
   }
 
+  // ---- Làm đẹp: vẽ nét retouch trực tiếp trên khung ảnh ----
+
+  const retouchPainting = Boolean(activeItem) && retouchTool !== 'none' && !cropMode && !showOriginal;
+
+  function framePoint(event: ReactPointerEvent): { x: number; y: number } | null {
+    const frame = stageFrameRef.current;
+    if (!frame) return null;
+    const box = frame.getBoundingClientRect();
+    if (box.width === 0 || box.height === 0) return null;
+    return {
+      x: Math.min(1, Math.max(0, (event.clientX - box.left) / box.width)),
+      y: Math.min(1, Math.max(0, (event.clientY - box.top) / box.height)),
+    };
+  }
+
+  function updateBrushCursor(point: { x: number; y: number }) {
+    const frame = stageFrameRef.current;
+    const canvas = canvasRef.current;
+    if (!frame || !canvas || !canvas.width) { setBrushPos(point); return; }
+    const box = frame.getBoundingClientRect();
+    const scale = box.width / canvas.width;
+    const diameter = Math.max(12, 2 * brushFraction(brushSize) * Math.min(canvas.width, canvas.height) * scale);
+    frame.style.setProperty('--brush-diameter', `${diameter.toFixed(1)}px`);
+    setBrushPos(point);
+  }
+
+  function repaintWithStrokes() {
+    const canvas = canvasRef.current;
+    const base = baseRenderRef.current;
+    if (!canvas || !base) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(base, 0, 0);
+    const strokes = paintStrokeRef.current
+      ? strokesRef.current.concat([paintStrokeRef.current])
+      : strokesRef.current;
+    if (strokes.length > 0) applyRetouch(ctx, base.width, base.height, strokes);
+  }
+
+  function schedulePaintRepaint() {
+    if (repaintFrameRef.current) return;
+    repaintFrameRef.current = window.requestAnimationFrame(() => {
+      repaintFrameRef.current = 0;
+      repaintWithStrokes();
+    });
+  }
+
+  function onStagePointerDown(event: ReactPointerEvent) {
+    if (!retouchPainting || !activeItem) return;
+    const point = framePoint(event);
+    if (!point) return;
+    event.preventDefault();
+    paintStrokeRef.current = {
+      id: `${Date.now()}-${crypto.randomUUID()}`,
+      tool: retouchTool,
+      radius: brushFraction(brushSize),
+      shade: retouchTool === 'lip' ? lipShade : undefined,
+      points: [point],
+    };
+    try { stageFrameRef.current?.setPointerCapture(event.pointerId); } catch { /* already released */ }
+    schedulePaintRepaint();
+  }
+
+  function onStagePointerMove(event: ReactPointerEvent) {
+    if (!retouchPainting) {
+      if (brushPos) setBrushPos(null);
+      return;
+    }
+    const point = framePoint(event);
+    if (!point) return;
+    const stroke = paintStrokeRef.current;
+    if (!stroke) {
+      updateBrushCursor(point);
+      return;
+    }
+    const frame = stageFrameRef.current;
+    const last = stroke.points[stroke.points.length - 1];
+    if (frame) {
+      const box = frame.getBoundingClientRect();
+      const moved = Math.hypot((point.x - last.x) * box.width, (point.y - last.y) * box.height);
+      const minMove = Math.max(1, stroke.radius * Math.min(box.width, box.height) * 0.45);
+      if (moved < minMove) return;
+    }
+    stroke.points = [...stroke.points, point];
+    updateBrushCursor(point);
+    schedulePaintRepaint();
+  }
+
+  function onStagePointerEnd(event: ReactPointerEvent) {
+    const stroke = paintStrokeRef.current;
+    paintStrokeRef.current = null;
+    try { stageFrameRef.current?.releasePointerCapture(event.pointerId); } catch { /* already released */ }
+    if (brushPos) setBrushPos(null);
+    if (!stroke || stroke.points.length === 0) return;
+    commitStroke(stroke);
+  }
+
   // ---- Xuất ảnh ----
 
   async function renderExportBlob(item: PhotoItem): Promise<Blob | null> {
@@ -551,6 +704,7 @@ export default function PhotoStudioApp() {
     const canvas = renderPhoto(item.bitmap, item.edits, {
       maxLongEdge: exportSize,
       background: exportFormat === 'jpeg' ? '#ffffff' : undefined,
+      strokes: item.strokes,
     });
     return new Promise((resolve) => {
       canvas.toBlob(
@@ -630,7 +784,7 @@ export default function PhotoStudioApp() {
       </section>
 
       <div className="photo-grid">
-        <div className="photo-main">
+        <div className={`photo-main ${photos.length > 0 ? 'pinned' : ''}`}>
           {photos.length === 0 ? (
             <section
               className={`step-card photo-empty ${dragOver ? 'drag-over' : ''}`}
@@ -696,8 +850,19 @@ export default function PhotoStudioApp() {
                   onDragLeave={() => setDragOver(false)}
                   onDrop={(event) => { event.preventDefault(); setDragOver(false); void acceptFiles(event.dataTransfer.files); }}
                 >
-                  <div className="photo-stage-frame" ref={stageFrameRef}>
+                  <div
+                    className={`photo-stage-frame ${retouchPainting ? 'painting' : ''}`}
+                    ref={stageFrameRef}
+                    onPointerDown={onStagePointerDown}
+                    onPointerMove={onStagePointerMove}
+                    onPointerUp={onStagePointerEnd}
+                    onPointerCancel={onStagePointerEnd}
+                    onPointerLeave={() => { if (!paintStrokeRef.current) setBrushPos(null); }}
+                  >
                     <canvas ref={canvasRef} aria-label="Bản xem trước ảnh đang chỉnh sửa" />
+                    {retouchPainting && brushPos && (
+                      <span className="brush-cursor" style={{ left: `${brushPos.x * 100}%`, top: `${brushPos.y * 100}%` }} />
+                    )}
                     {cropMode && draftRect && (
                       <div className="crop-overlay">
                         <div
@@ -738,7 +903,7 @@ export default function PhotoStudioApp() {
                     >
                       <img src={item.thumbUrl} alt={`${item.name} trong danh sách ảnh`} />
                       <span className="photo-strip-index">{index + 1}</span>
-                      {isEdited(item.edits) && <span className="photo-strip-edited" />}
+                      {(isEdited(item.edits) || item.strokes.length > 0) && <span className="photo-strip-edited" />}
                     </button>
                   ))}
                   {photos.length < MAX_PHOTOS && (
@@ -766,29 +931,93 @@ export default function PhotoStudioApp() {
                     role="tab"
                     aria-selected={tool === entry.id}
                     className={tool === entry.id ? 'active' : ''}
-                    onClick={() => setTool(entry.id)}
+                    onClick={() => { setTool(entry.id); if (entry.id !== 'beauty') setRetouchTool('none'); }}
                   ><entry.icon size={14} />{entry.label}</button>
                 ))}
               </div>
 
               {tool === 'filters' && activeItem && (
                 <div className="photo-tabbody" role="tabpanel">
-                  <div className="photo-preset-grid">
-                    {PHOTO_PRESETS.map((preset) => (
+                  {PRESET_GROUPS.map((group) => (
+                    <div className="photo-preset-group" key={group.id}>
+                      <div className="photo-preset-group-head">
+                        <strong>{group.label}</strong>
+                        <span>{group.note}</span>
+                      </div>
+                      <div className="photo-preset-grid">
+                        {PHOTO_PRESETS.filter((preset) => preset.group === group.id).map((preset) => (
+                          <button
+                            type="button"
+                            key={preset.id}
+                            className={`photo-preset ${activeItem.edits.preset === preset.id ? 'active' : ''}`}
+                            onClick={() => {
+                              const next = applyPreset(activeItem.edits, preset);
+                              patchActiveEdits({ ...next }, snapshotState(activeItem));
+                            }}
+                          >
+                            <PresetThumb bitmap={activeItem.bitmap} preset={preset} />
+                            <strong>{preset.label}</strong>
+                            <span>{preset.hint}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {tool === 'beauty' && activeItem && (
+                <div className="photo-tabbody" role="tabpanel">
+                  <div className="photo-beauty-block">
+                    <EditSlider label="Mịn da" value={activeItem.edits.smoothSkin} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ smoothSkin: value })} onCommit={endGesture} />
+                    <EditSlider label="Tông màu da" value={activeItem.edits.skinTone} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ skinTone: value })} onCommit={endGesture} />
+                    <button className="photo-reset-link" onClick={() => {
+                      beginGesture();
+                      updateActive({ smoothSkin: 0, skinTone: 0 });
+                      endGesture();
+                    }}><RefreshCw size={13} />Đưa hai thanh về mặc định</button>
+                  </div>
+                  <div className="photo-beauty-tools">
+                    {RETOUCH_BRUSHES.map((entry) => (
                       <button
+                        key={entry.tool}
                         type="button"
-                        key={preset.id}
-                        className={`photo-preset ${activeItem.edits.preset === preset.id ? 'active' : ''}`}
-                        onClick={() => {
-                          const next = applyPreset(activeItem.edits, preset);
-                          patchActiveEdits({ ...next }, activeItem.edits);
-                        }}
+                        className={`photo-beauty-tool ${retouchTool === entry.tool ? 'active' : ''}`}
+                        onClick={() => setRetouchTool((current) => (current === entry.tool ? 'none' : entry.tool))}
                       >
-                        <strong>{preset.label}</strong>
-                        <span>{preset.hint}</span>
+                        <entry.icon size={15} />
+                        <strong>{entry.label}</strong>
+                        <span>{entry.hint}</span>
                       </button>
                     ))}
                   </div>
+                  {retouchTool !== 'none' && (
+                    <div className="photo-beauty-block">
+                      <EditSlider label="Kích cỡ cọ" value={brushSize} min={6} max={100} onBegin={() => undefined} onChange={(value) => setBrushSize(value)} onCommit={() => undefined} />
+                      {retouchTool === 'lip' && (
+                        <div className="photo-lip-shades" role="radiogroup" aria-label="Màu môi">
+                          {RETOUCH_LIP_SHADES.map((shade) => (
+                            <button
+                              key={shade.id}
+                              type="button"
+                              className={`photo-lip-shade ${lipShade === shade.hex ? 'active' : ''}`}
+                              style={{ background: shade.hex }}
+                              onClick={() => setLipShade(shade.hex)}
+                              aria-label={`Màu môi ${shade.label}`}
+                              title={shade.label}
+                            />
+                          ))}
+                        </div>
+                      )}
+                      <p className="photo-crop-hint">Chạm hoặc kéo trực tiếp trên ảnh. Mỗi đường kéo là một nét — bấm hoàn tác để xoá nét vừa vẽ.</p>
+                    </div>
+                  )}
+                  {retouchTool === 'none' && (
+                    <p className="photo-crop-hint">Chọn một dụng cụ bên trên để chấm mụn, tô môi hoặc làm trắng răng ngay trên ảnh. Thanh mịn da và tông màu da áp cho cả ảnh.</p>
+                  )}
+                  <button className="photo-ghost-button" onClick={clearStrokes} disabled={activeItem.strokes.length === 0}>
+                    <Eraser size={15} />Xoá nét đã vẽ{activeItem.strokes.length > 0 ? ` (${activeItem.strokes.length})` : ''}
+                  </button>
                 </div>
               )}
 
@@ -807,7 +1036,7 @@ export default function PhotoStudioApp() {
                   <EditSlider label="Hạt phim" value={activeItem.edits.grain} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ grain: value })} onCommit={endGesture} />
                   <button className="photo-reset-link" onClick={() => {
                     beginGesture();
-                    updateActive({ exposure: 0, brightness: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, highlights: 0, shadows: 0, sharpen: 0, vignette: 0, grain: 0, preset: 'original' });
+                    updateActive({ exposure: 0, brightness: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, highlights: 0, shadows: 0, sharpen: 0, vignette: 0, grain: 0, smoothSkin: 0, skinTone: 0, preset: 'original' });
                     endGesture();
                   }}><RefreshCw size={13} />Đưa các thanh về mặc định</button>
                 </div>
@@ -917,6 +1146,30 @@ export default function PhotoStudioApp() {
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
     </main>
   );
+}
+
+// Thumbnail nhỏ cho từng preset — dựng thẳng từ ảnh đang chỉnh nên người
+// dùng thấy trước kết quả màu trước khi bấm.
+function PresetThumb({ bitmap, preset }: { bitmap: PhotoBitmap; preset: PhotoPreset }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas) return;
+    let cancelled = false;
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      try {
+        const rendered = renderPhoto(bitmap, { ...DEFAULT_EDITS, ...preset.edits }, { maxLongEdge: 150 });
+        canvas.width = rendered.width;
+        canvas.height = rendered.height;
+        canvas.getContext('2d')!.drawImage(rendered, 0, 0);
+      } catch {
+        // Ảnh nguồn chưa giải mã xong — bỏ qua khung này.
+      }
+    });
+    return () => { cancelled = true; window.cancelAnimationFrame(frame); };
+  }, [bitmap, preset]);
+  return <canvas ref={ref} className="photo-preset-thumb" aria-hidden="true" />;
 }
 
 function EditSlider({
