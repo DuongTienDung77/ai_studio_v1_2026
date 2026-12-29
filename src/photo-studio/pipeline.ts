@@ -60,11 +60,16 @@ export type PhotoPreset = {
   edits: Partial<Omit<PhotoEdits, 'rotate' | 'flipH' | 'flipV' | 'crop'>>;
 };
 
-export type PresetGroupId = 'tet' | 'studio' | 'core';
+export type PresetGroupId = 'tet' | 'studio' | 'core' | 'fuji' | 'sony' | 'ricoh' | 'sigma';
 
-// Thứ tự hiển thị nhóm preset — Tết xếp đầu vì mùa xuân đang gần.
+// Thứ tự hiển thị nhóm preset — Tết xếp đầu vì mùa xuân đang gần, tiếp theo là
+// danh mục màu phim máy ảnh port từ gói dữ liệu DarkRoom.
 export const PRESET_GROUPS: { id: PresetGroupId; label: string; note: string }[] = [
   { id: 'tet', label: 'Tết · Xuân ấm', note: 'Tông xuân cho ảnh chúc Tết, hoa đào, đèn lồng' },
+  { id: 'fuji', label: 'Máy ảnh · Fujifilm', note: '13 kiểu film mô phỏng nổi tiếng của máy Fujifilm X / GFX' },
+  { id: 'sony', label: 'Máy ảnh · Sony', note: '12 Creative Look của máy Sony Alpha' },
+  { id: 'ricoh', label: 'Máy ảnh · Ricoh GR', note: '11 màu máy Ricoh GR III / GR IV' },
+  { id: 'sigma', label: 'Máy ảnh · Sigma', note: '14 Color Mode của máy Sigma fp' },
   { id: 'studio', label: 'Kiểu Lightroom', note: 'Màu nhẹ kiểu preset chỉnh màu chuyên nghiệp' },
   { id: 'core', label: 'Cơ bản', note: 'Bộ lọc quen thuộc của HP Photo' },
 ];
@@ -77,6 +82,60 @@ export const PHOTO_PRESETS: PhotoPreset[] = [
   { id: 'tet-may-man', label: 'May mắn', group: 'tet', hint: 'Đỏ — vàng rực cho ảnh chúc Tết', edits: { temperature: 24, tint: 8, saturation: 22, contrast: 14, sharpen: 20 } },
   { id: 'tet-vang-xuan', label: 'Vàng xuân', group: 'tet', hint: 'Nắng xuân sáng vàng, bóng dịu', edits: { temperature: 26, exposure: 10, brightness: 8, shadows: 18, saturation: 8, smoothSkin: 12 } },
   { id: 'tet-truyen-thong', label: 'Truyền thống', group: 'tet', hint: 'Đỏ trầm cổ điển, nghiêm trang', edits: { temperature: 14, contrast: 16, saturation: 14, highlights: -10, vignette: 18, grain: 8 } },
+  // ---- Máy ảnh · Fujifilm — 13 film mô phỏng theo danh mục DarkRoom ----
+  { id: 'fuji-provia', label: 'Provia', group: 'fuji', hint: 'Màu chuẩn đa dụng, da tự nhiên', edits: { contrast: 10, saturation: 6, sharpen: 12 } },
+  { id: 'fuji-velvia', label: 'Velvia', group: 'fuji', hint: 'Bão hòa mạnh, bóng sâu — phong cảnh', edits: { saturation: 30, contrast: 22, shadows: -8, sharpen: 16 } },
+  { id: 'fuji-astia', label: 'Astia', group: 'fuji', hint: 'Mềm dịu, da ấm nhẹ — chân dung', edits: { contrast: -6, saturation: 10, highlights: -8, smoothSkin: 14 } },
+  { id: 'fuji-classic-chrome', label: 'Classic Chrome', group: 'fuji', hint: 'Trầm kiểu tài liệu, màu lặng nhẹ', edits: { contrast: 14, saturation: -14, temperature: -6, highlights: -6, grain: 8 } },
+  { id: 'fuji-reala-ace', label: 'Reala Ace', group: 'fuji', hint: 'Màu trung thực hiện đại, chuyển tông mịn', edits: { contrast: 8, saturation: 4, highlights: -4, shadows: 8, sharpen: 10 } },
+  { id: 'fuji-pro-neg-hi', label: 'Pro Neg. Hi', group: 'fuji', hint: 'Studio tương phản rõ, da lạnh nhẹ', edits: { contrast: 16, saturation: -6, temperature: -4, smoothSkin: 10 } },
+  { id: 'fuji-pro-neg-std', label: 'Pro Neg. Std', group: 'fuji', hint: 'Da mềm dịu, tương phản thấp studio', edits: { contrast: -8, saturation: -10, shadows: 10, smoothSkin: 18 } },
+  { id: 'fuji-classic-neg', label: 'Classic Neg.', group: 'fuji', hint: 'Phim cổ tông ấm, đỏ — cyan hoài niệm', edits: { temperature: 12, tint: -6, contrast: 16, saturation: -12, highlights: -8, grain: 14, vignette: 10 } },
+  { id: 'fuji-nostalgic-neg', label: 'Nostalgic Neg.', group: 'fuji', hint: 'Phim cũ sắc amber, bóng nổi mềm', edits: { temperature: 20, saturation: -8, contrast: 6, shadows: 14, highlights: -6, grain: 10 } },
+  { id: 'fuji-eterna', label: 'Eterna', group: 'fuji', hint: 'Màu phim điện ảnh dịu, bão hòa thấp', edits: { contrast: -6, saturation: -20, temperature: -4, shadows: 12, highlights: -10, grain: 10, vignette: 14 } },
+  { id: 'fuji-bleach-bypass', label: 'Bleach Bypass', group: 'fuji', hint: 'Tẩy bạc: tương phản gắt, màu bạc nhạt', edits: { contrast: 30, saturation: -30, highlights: -14, sharpen: 16, grain: 8 } },
+  { id: 'fuji-forte-chrome', label: 'Forte Chrome', group: 'fuji', hint: 'Đậm rực kiểu slide, bóng tối dày', edits: { saturation: 24, contrast: 24, temperature: 8, shadows: -8, sharpen: 14 } },
+  { id: 'fuji-acros', label: 'Acros', group: 'fuji', hint: 'Đen trắng mịn, dải xám đa tầng', edits: { saturation: -100, contrast: 18, sharpen: 16, grain: 6 } },
+  // ---- Máy ảnh · Sony — 12 Creative Look (ST/PT/NT/VV/VV2/FL/FL2/FL3/IN/SH/BW/SE) ----
+  { id: 'sony-st', label: 'ST · Chuẩn', group: 'sony', hint: 'Màu chuẩn cân bằng cho mọi chủ đề', edits: { contrast: 8, saturation: 8, sharpen: 10 } },
+  { id: 'sony-pt', label: 'PT · Chân dung', group: 'sony', hint: 'Da mềm hồng dịu, tối cho chân dung', edits: { temperature: 8, saturation: -4, smoothSkin: 14, skinTone: 8 } },
+  { id: 'sony-nt', label: 'NT · Trung tính', group: 'sony', hint: 'Tông lặng, bão hòa thấp dễ hậu kỳ', edits: { contrast: -6, saturation: -16, shadows: 8 } },
+  { id: 'sony-vv', label: 'VV · Rực rỡ', group: 'sony', hint: 'Bão hòa và tương phản cao, màu nổi', edits: { saturation: 30, contrast: 18, sharpen: 14 } },
+  { id: 'sony-vv2', label: 'VV2 · Rực 2', group: 'sony', hint: 'Sáng rực trong trẻo, da đỡ đỏ hơn VV', edits: { saturation: 22, contrast: 14, skinTone: -4, sharpen: 12 } },
+  { id: 'sony-fl', label: 'FL · Film', group: 'sony', hint: 'Màu lặng tương phản sắc, chất phim', edits: { saturation: -14, contrast: 14, temperature: -6, shadows: 10, vignette: 12 } },
+  { id: 'sony-fl2', label: 'FL2 · Film 2', group: 'sony', hint: 'Hoài niệm, tương phản cao màu trầm', edits: { saturation: -18, contrast: 18, temperature: 8, shadows: 6, grain: 12, vignette: 14 } },
+  { id: 'sony-fl3', label: 'FL3 · Film 3', group: 'sony', hint: 'Trẻ trung, màu trong trẻo dịu tương phản', edits: { saturation: -10, contrast: -6, temperature: 6, shadows: 12, brightness: 4 } },
+  { id: 'sony-in', label: 'IN · Instant', group: 'sony', hint: 'Matt mờ dịu, giảm tương phản — bão hòa', edits: { contrast: -14, saturation: -18, shadows: 18, highlights: -10, grain: 8 } },
+  { id: 'sony-sh', label: 'SH · Soft Highkey', group: 'sony', hint: 'Sáng trong mềm mại, tông rực dịu', edits: { brightness: 10, contrast: -8, shadows: 16, saturation: 8, highlights: -6, smoothSkin: 10 } },
+  { id: 'sony-bw', label: 'BW · Đen trắng', group: 'sony', hint: 'Đen trắng monotone chuẩn', edits: { saturation: -100, contrast: 16, sharpen: 12 } },
+  { id: 'sony-se', label: 'SE · Sepia', group: 'sony', hint: 'Nâu sepia cổ điển', edits: { saturation: -100, contrast: 10, temperature: 26, tint: 6, grain: 8 } },
+  // ---- Máy ảnh · Ricoh GR — 11 màu GR III / GR IV ----
+  { id: 'ricoh-positive-film', label: 'Positive Film', group: 'ricoh', hint: 'Slide film: rực, tương phản, bóng sâu', edits: { saturation: 20, contrast: 18, temperature: 4, shadows: -6 } },
+  { id: 'ricoh-negative-film', label: 'Negative Film', group: 'ricoh', hint: 'Phim âm bản dịu, dải tông rộng', edits: { saturation: -8, contrast: -6, shadows: 12, highlights: -8, grain: 8 } },
+  { id: 'ricoh-cinema-yellow', label: 'Cinema (Yellow)', group: 'ricoh', hint: 'Tông điện ảnh vàng trầm', edits: { temperature: 18, saturation: -14, contrast: 14, vignette: 14, grain: 8 } },
+  { id: 'ricoh-cinema-green', label: 'Cinema (Green)', group: 'ricoh', hint: 'Tông điện ảnh xanh lá mát', edits: { tint: -14, temperature: -8, saturation: -12, contrast: 12, vignette: 12 } },
+  { id: 'ricoh-cross-process', label: 'Cross Processing', group: 'ricoh', hint: 'Rửa chéo: màu lệch độc đáo', edits: { tint: -8, temperature: -10, contrast: 22, saturation: 12, grain: 10, vignette: 8 } },
+  { id: 'ricoh-vivid', label: 'Vivid', group: 'ricoh', hint: 'Rực đậm nét đặc trưng GR', edits: { saturation: 26, contrast: 16, sharpen: 18 } },
+  { id: 'ricoh-soft-monotone', label: 'Soft Monotone', group: 'ricoh', hint: 'Đen trắng mềm, xám dịu', edits: { saturation: -100, contrast: -4, shadows: 10, grain: 10 } },
+  { id: 'ricoh-hi-contrast-bw', label: 'Hi-Contrast B&W', group: 'ricoh', hint: 'Đen trắng gắt, tương phản mạnh', edits: { saturation: -100, contrast: 32, sharpen: 16, grain: 8 } },
+  { id: 'ricoh-positive-gr3x', label: 'Positive GR IIIx', group: 'ricoh', hint: 'Slide kiểu GR IIIx: sâu mà dịu hơn', edits: { saturation: 16, contrast: 14, temperature: 6, shadows: 8 } },
+  { id: 'ricoh-bleach-bypass', label: 'Bleach Bypass GR', group: 'ricoh', hint: 'Tẩy bạc cứng, bạc màu kiểu GR', edits: { contrast: 28, saturation: -26, sharpen: 14, grain: 8 } },
+  { id: 'ricoh-retro', label: 'Retro', group: 'ricoh', hint: 'Hoài cổ ấm áp, hạt film nhẹ', edits: { temperature: 16, saturation: -6, contrast: 10, highlights: -6, grain: 16, vignette: 14 } },
+  // ---- Máy ảnh · Sigma — 14 Color Mode của máy Sigma fp ----
+  { id: 'sigma-teal-orange', label: 'Teal & Orange', group: 'sigma', hint: 'Cam da nổi trên nền xanh điện ảnh', edits: { temperature: 14, tint: 8, contrast: 20, saturation: 16, vignette: 10 } },
+  { id: 'sigma-powder-blue', label: 'Powder Blue', group: 'sigma', hint: 'Xanh phấn dịu, sáng khí trong trẻo', edits: { temperature: -14, tint: -8, brightness: 6, saturation: -6, shadows: 12 } },
+  { id: 'sigma-warm-gold', label: 'Warm Gold', group: 'sigma', hint: 'Vàng gold ấm sang, bóng mềm', edits: { temperature: 28, tint: 6, saturation: 10, contrast: 12, vignette: 8 } },
+  { id: 'sigma-cinema', label: 'Cinema', group: 'sigma', hint: 'Tông điện ảnh chuẩn màn rộng', edits: { contrast: 16, saturation: -10, temperature: -6, shadows: 12, vignette: 14, grain: 8 } },
+  { id: 'sigma-sunset-red', label: 'Sunset Red', group: 'sigma', hint: 'Đỏ hoàng hôn rực, bóng ấm', edits: { temperature: 30, tint: 12, saturation: 18, contrast: 14 } },
+  { id: 'sigma-forest-green', label: 'Forest Green', group: 'sigma', hint: 'Xanh rừng rêu mát, trầm sâu', edits: { tint: -10, temperature: -6, saturation: 12, contrast: 12, shadows: 8 } },
+  { id: 'sigma-fov-yellow', label: 'FOV Classic Yellow', group: 'sigma', hint: 'Vàng cổ điển FOV, chất hoài cổ', edits: { temperature: 22, saturation: -8, contrast: 14, grain: 14, vignette: 12 } },
+  { id: 'sigma-fov-blue', label: 'FOV Classic Blue', group: 'sigma', hint: 'Xanh cổ điển FOV, trầm mát', edits: { temperature: -20, saturation: -8, contrast: 14, grain: 14, vignette: 12 } },
+  { id: 'sigma-portrait', label: 'Portrait', group: 'sigma', hint: 'Da hồng tự nhiên, nền dịu nhẹ', edits: { temperature: 10, skinTone: 10, smoothSkin: 14, contrast: 6, saturation: 4 } },
+  { id: 'sigma-landscape', label: 'Landscape', group: 'sigma', hint: 'Phong cảnh xanh rực, trời đậm', edits: { saturation: 22, contrast: 18, sharpen: 16, temperature: -6 } },
+  { id: 'sigma-vivid', label: 'Vivid', group: 'sigma', hint: 'Rực rỡ màu đậm đa dụng', edits: { saturation: 26, contrast: 14, sharpen: 14 } },
+  { id: 'sigma-neutral', label: 'Neutral', group: 'sigma', hint: 'Trung tính phẳng, dễ hậu kỳ', edits: { contrast: -6, saturation: -14, shadows: 8 } },
+  { id: 'sigma-monochrome', label: 'Monochrome', group: 'sigma', hint: 'Đen trắng tông xám mượt', edits: { saturation: -100, contrast: 14, sharpen: 12, grain: 6 } },
+  { id: 'sigma-duotone-r1', label: 'Duotone R1', group: 'sigma', hint: 'Song tông xám lạnh nghiêng xanh tím', edits: { saturation: -100, contrast: 18, temperature: -14, tint: -8, vignette: 10 } },
   // ---- Kiểu Lightroom ----
   { id: 'moody-teal', label: 'Moody Teal', group: 'studio', hint: 'Lạnh trầm, tương phản sâu', edits: { temperature: -20, tint: -6, saturation: -18, contrast: 22, highlights: -12, vignette: 16 } },
   { id: 'teal-orange', label: 'Teal & Orange', group: 'studio', hint: 'Cam da nổi trên nền xanh ngả', edits: { temperature: 18, tint: 10, contrast: 20, saturation: 14, sharpen: 16 } },
