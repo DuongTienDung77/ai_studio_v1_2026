@@ -4,26 +4,19 @@
 
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  Bandage,
+  Blend,
   Check,
   CircleAlert,
   Copy,
   Crop,
   Download,
-  Eraser,
   Eye,
-  FlipHorizontal,
-  FlipVertical,
   ImagePlus,
   Loader2,
-  Palette,
   Plus,
   RefreshCw,
-  RotateCcw,
-  RotateCw,
   ShieldCheck,
   SlidersHorizontal,
-  Smile,
   Sparkles,
   Trash2,
   Undo2,
@@ -39,31 +32,46 @@ import {
   DEFAULT_EDITS,
   EXPORT_FORMAT_META,
   isEdited,
-  PHOTO_PRESETS,
-  PRESET_GROUPS,
+  maskFrameKey,
   PhotoEdits,
-  PhotoPreset,
   PhotoState,
   renderPhoto,
   remapCrop,
   RETOUCH_LIP_SHADES,
-  RETOUCH_RADIUS_MAX,
-  RETOUCH_RADIUS_MIN,
   type CropRect,
   type ExportFormat,
+  type PhotoMasks,
   type RetouchStroke,
   type RetouchTool,
 } from './pipeline';
+import {
+  decodeMasksFromBlob,
+  encodeMasksToBlob,
+  fetchAiModel,
+  isAiModelCached,
+  runAiAnalysis,
+  type AiMasks,
+} from './ai';
+import { brushFraction, centeredAspectRect, decodeImage, releaseBitmap, sanitizeStem, type PhotoBitmap } from './photo-utils';
+import {
+  ASPECT_OPTIONS,
+  PhotoAdjustPanel,
+  PhotoAIDialog,
+  PhotoAIPanel,
+  PhotoBeautyPanel,
+  PhotoExportPanel,
+  PhotoFiltersPanel,
+  PhotoFramePanel,
+  type ExportSizeChoice,
+} from './photo-ui';
 import { clearSession, loadSession, saveSession, type PhotoSession } from './session';
 import { resizeCanvasTo } from '../image-export';
-import { EXPORT_TIERS, TIER_LONG_EDGE, targetExportSize, type ExportTier } from '../resolution-presets';
+import { TIER_LONG_EDGE, targetExportSize, type ExportTier } from '../resolution-presets';
 
 const MAX_PHOTOS = 12;
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const PREVIEW_MAX = 1500;
 const ACCEPTED_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/bmp', 'image/avif'];
-
-type PhotoBitmap = ImageBitmap | HTMLImageElement;
 
 type PhotoItem = {
   id: string;
@@ -79,7 +87,7 @@ type PhotoItem = {
   future: PhotoState[];
 };
 
-type ToolId = 'filters' | 'adjust' | 'beauty' | 'frame' | 'export';
+type ToolId = 'filters' | 'ai' | 'adjust' | 'beauty' | 'frame' | 'export';
 
 type CropDrag = {
   mode: 'move' | 'nw' | 'ne' | 'se' | 'sw';
@@ -93,86 +101,15 @@ type CropDrag = {
 
 const TOOLS: { id: ToolId; label: string; icon: typeof Wand2 }[] = [
   { id: 'filters', label: 'Bộ lọc', icon: Wand2 },
+  { id: 'ai', label: 'AI', icon: Blend },
   { id: 'beauty', label: 'Làm đẹp', icon: Sparkles },
   { id: 'adjust', label: 'Điều chỉnh', icon: SlidersHorizontal },
   { id: 'frame', label: 'Khung hình', icon: Crop },
   { id: 'export', label: 'Xuất ảnh', icon: Download },
 ];
 
-const RETOUCH_BRUSHES: { tool: RetouchTool; label: string; hint: string; icon: typeof Wand2 }[] = [
-  { tool: 'heal', label: 'Tẩy mụn', hint: 'Chấm lên mụn, nốt đỏ để hoà vào da', icon: Bandage },
-  { tool: 'lip', label: 'Màu môi', hint: 'Quét nhẹ lên môi để tô màu', icon: Palette },
-  { tool: 'whiten', label: 'Trắng răng', hint: 'Quét lên răng để tẩy sáng', icon: Smile },
-];
-
-const ASPECT_OPTIONS: { id: string; label: string; ratio: number | null }[] = [
-  { id: 'free', label: 'Tự do', ratio: null },
-  { id: '1:1', label: '1 : 1', ratio: 1 },
-  { id: '4:5', label: '4 : 5', ratio: 4 / 5 },
-  { id: '3:4', label: '3 : 4', ratio: 3 / 4 },
-  { id: '2:3', label: '2 : 3', ratio: 2 / 3 },
-  { id: '16:9', label: '16 : 9', ratio: 16 / 9 },
-];
-
 // Mức xuất theo công thức độ phân giải chung: Gốc hoặc 2K/4K/8K
 // (cạnh dài 2048/4096/8192 — đúng cặp px nếu ảnh đúng tỉ lệ chuẩn).
-type ExportSizeChoice = 'full' | ExportTier;
-
-const SIZE_OPTIONS: { value: ExportSizeChoice; label: string }[] = [
-  { value: 'full', label: 'Gốc' },
-  { value: '2K', label: '2K · 2048px' },
-  { value: '4K', label: '4K · 4096px' },
-  { value: '8K', label: '8K · 8192px' },
-];
-
-function decodeImage(blob: Blob): Promise<{ bitmap: PhotoBitmap; width: number; height: number }> {
-  if (typeof createImageBitmap === 'function') {
-    return createImageBitmap(blob, { imageOrientation: 'from-image' })
-      .then((bitmap) => ({ bitmap, width: bitmap.width, height: bitmap.height }))
-      .catch(() => createImageBitmap(blob).then((bitmap) => ({ bitmap, width: bitmap.width, height: bitmap.height })));
-  }
-  return new Promise((resolve, reject) => {
-    const url = URL.createObjectURL(blob);
-    const image = new Image();
-    image.onload = () => {
-      URL.revokeObjectURL(url);
-      resolve({ bitmap: image, width: image.naturalWidth, height: image.naturalHeight });
-    };
-    image.onerror = () => {
-      URL.revokeObjectURL(url);
-      reject(new Error('decode-failed'));
-    };
-    image.src = url;
-  });
-}
-
-function releaseBitmap(bitmap: PhotoBitmap): void {
-  if (typeof ImageBitmap !== 'undefined' && bitmap instanceof ImageBitmap) bitmap.close();
-}
-
-function sanitizeStem(name: string): string {
-  const stem = name.replace(/\.[^.]+$/, '').replace(/[^\w-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-  return stem || 'anh';
-}
-
-function formatSigned(value: number): string {
-  return value > 0 ? `+${value}` : String(value);
-}
-
-function centeredAspectRect(ratio: number, viewW: number, viewH: number): CropRect {
-  let w = 1;
-  let h = (w * viewW) / (viewH * ratio);
-  if (h > 1) {
-    h = 1;
-    w = (h * viewH * ratio) / viewW;
-  }
-  return { x: (1 - w) / 2, y: (1 - h) / 2, w, h };
-}
-
-// Thanh "kích cỡ cọ" 6..100 → bán kính chuẩn hoá theo cạnh ngắn khung ảnh.
-function brushFraction(size: number): number {
-  return RETOUCH_RADIUS_MIN + (size / 100) * (RETOUCH_RADIUS_MAX - RETOUCH_RADIUS_MIN) * 0.62;
-}
 
 export default function PhotoStudioApp() {
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
@@ -195,6 +132,11 @@ export default function PhotoStudioApp() {
   const [brushSize, setBrushSize] = useState(34);
   const [lipShade, setLipShade] = useState(RETOUCH_LIP_SHADES[0].hex);
   const [brushPos, setBrushPos] = useState<{ x: number; y: number } | null>(null);
+  // AI trên máy: mặt nạ theo từng ảnh + hộp thoại "Tải mô hình AI?" (như DarkRoom).
+  const [aiMasks, setAiMasks] = useState<Record<string, AiMasks>>({});
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiDialog, setAiDialog] = useState<{ phase: 'ask' | 'download' | 'error'; progress: number } | null>(null);
+  const aiModelBytesRef = useRef<Uint8Array | null>(null);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageFrameRef = useRef<HTMLDivElement>(null);
@@ -210,6 +152,14 @@ export default function PhotoStudioApp() {
   const activeItem = useMemo(() => photos.find((item) => item.id === activeId) ?? null, [photos, activeId]);
   const editedCount = useMemo(() => photos.filter((item) => isEdited(item.edits) || item.strokes.length > 0).length, [photos]);
 
+  // Mặt nạ AI của ảnh đang mở — chỉ có hiệu lực khi khung ảnh (xoay/lật/cắt)
+  // chưa đổi so với lúc phân tích.
+  const activeMaskEntry = activeItem ? aiMasks[activeItem.id] : undefined;
+  const masksValid = Boolean(activeItem && activeMaskEntry && activeMaskEntry.frameKey === maskFrameKey(activeItem.edits));
+  const masksForRender: PhotoMasks | undefined = activeMaskEntry && masksValid && activeItem && (activeItem.edits.bgBlur > 0 || activeItem.edits.aiSkin > 0)
+    ? { width: activeMaskEntry.width, height: activeMaskEntry.height, person: activeMaskEntry.person, skin: activeMaskEntry.skin }
+    : undefined;
+
   useEffect(() => {
     let active = true;
     loadSession().then((session) => { if (active) setRestorable(session); });
@@ -222,22 +172,33 @@ export default function PhotoStudioApp() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
-  // Tự lưu phiên: sau khi người dùng dừng thao tác ~1.2s.
+  // Tự lưu phiên: sau khi người dùng dừng thao tác ~1.2s. Mặt nạ AI đóng gói
+  // thành PNG để lần mở lại giữ nguyên hiệu ứng AI.
   useEffect(() => {
     if (photos.length === 0) return;
     setSaveState('saving');
     const timer = window.setTimeout(() => {
-      const session: PhotoSession = {
-        savedAt: Date.now(),
-        activeId,
-        photos: photos.map((item) => ({ id: item.id, name: item.name, blob: item.blob, edits: item.edits, strokes: item.strokes, past: item.past, future: item.future })),
-      };
-      saveSession(session)
-        .then(() => setSaveState('saved'))
-        .catch(() => setSaveState('idle'));
+      void (async () => {
+        const entries = await Promise.all(photos.map(async (item) => {
+          const masks = aiMasks[item.id];
+          return {
+            id: item.id,
+            name: item.name,
+            blob: item.blob,
+            edits: item.edits,
+            strokes: item.strokes,
+            past: item.past,
+            future: item.future,
+            maskBlob: masks ? (await encodeMasksToBlob(masks)) ?? undefined : undefined,
+          };
+        }));
+        saveSession({ savedAt: Date.now(), activeId, photos: entries })
+          .then(() => setSaveState('saved'))
+          .catch(() => setSaveState('idle'));
+      })();
     }, 1200);
     return () => window.clearTimeout(timer);
-  }, [photos, activeId]);
+  }, [photos, activeId, aiMasks]);
 
   // Vẽ canvas: chỉnh sửa bản thường, bản gốc khi giữ nút so sánh, khung đầy
   // đủ khi đang cắt ảnh. Bản nền chưa có nét cọ được giữ lại (baseRenderRef)
@@ -261,7 +222,8 @@ export default function PhotoStudioApp() {
         : activeItem.edits;
       // Nét retouch tính theo khung đã cắt — tạm ẩn khi đang xem khung cắt.
       const strokes: RetouchStroke[] = cropMode ? [] : activeItem.strokes;
-      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX });
+      const masks = cropMode ? undefined : masksForRender;
+      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX, masks });
       baseRenderRef.current = base;
       canvas.width = base.width;
       canvas.height = base.height;
@@ -270,7 +232,7 @@ export default function PhotoStudioApp() {
       if (strokes.length > 0) applyRetouch(ctx, base.width, base.height, strokes);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [activeItem, showOriginal, cropMode, cropDraft]);
+  }, [activeItem, showOriginal, cropMode, cropDraft, masksForRender]);
 
   function flash(message: string) {
     setToast(message);
@@ -380,6 +342,52 @@ export default function PhotoStudioApp() {
     flash('Đã xoá các nét đã vẽ');
   }
 
+  // ---- AI trên máy: tách người bằng mô hình tải về từ máy chủ một lần ----
+  // Cơ chế giống DarkRoom: lần đầu mở hộp thoại "Tải mô hình AI?" (~16 MB),
+  // mô hình lưu vào máy rồi luôn chạy cục bộ — ảnh không rời khỏi thiết bị.
+
+  async function analyzeActivePhoto(): Promise<void> {
+    if (!activeItem || !baseRenderRef.current || aiBusy) return;
+    setAiBusy(true);
+    try {
+      let bytes = aiModelBytesRef.current;
+      if (!bytes) {
+        bytes = await fetchAiModel(() => undefined);
+        aiModelBytesRef.current = bytes;
+      }
+      const masks = await runAiAnalysis(baseRenderRef.current, maskFrameKey(activeItem.edits), bytes);
+      setAiMasks((current) => ({ ...current, [activeItem.id]: masks }));
+      flash('Đã phân tích ảnh bằng AI trên máy');
+    } catch {
+      setNotice('Không chạy được AI trên máy này — cần trình duyệt hiện đại (Chrome, Edge, Safari mới nhất).');
+      setAiDialog({ phase: 'error', progress: 1 });
+    } finally {
+      setAiBusy(false);
+    }
+  }
+
+  async function startAiModelDownload(): Promise<void> {
+    setAiDialog({ phase: 'download', progress: 0 });
+    try {
+      const bytes = await fetchAiModel((fraction) => setAiDialog({ phase: 'download', progress: fraction }));
+      aiModelBytesRef.current = bytes;
+      setAiDialog(null);
+      await analyzeActivePhoto();
+    } catch {
+      setAiDialog({ phase: 'error', progress: 1 });
+    }
+  }
+
+  async function requestAiAnalysis(): Promise<void> {
+    if (!activeItem || aiBusy || busy) return;
+    if (await isAiModelCached()) {
+      await analyzeActivePhoto();
+      return;
+    }
+    // Lần đầu dùng AI — hỏi trước khi tải mô hình, như DarkRoom.
+    setAiDialog({ phase: 'ask', progress: 0 });
+  }
+
   async function acceptFiles(files: FileList | File[] | null): Promise<void> {
     const list = Array.from(files ?? []);
     if (!list.length) return;
@@ -456,9 +464,20 @@ export default function PhotoStudioApp() {
       };
     };
     const restored: PhotoItem[] = [];
+    const restoredMasks: Record<string, AiMasks> = {};
     for (const record of restorable.photos) {
       try {
         const decoded = await decodeImage(record.blob);
+        const edits: PhotoEdits = { ...DEFAULT_EDITS, ...record.edits, crop: clampCrop(record.edits?.crop ?? DEFAULT_EDITS.crop) };
+        // Mặt nạ AI lưu kèm phiên — khôi phục đúng khung đã phân tích. Không có
+        // mặt nạ thì tắt thông số AI để tránh slider "trở nên vô hiệu".
+        let masks: AiMasks | null = null;
+        if (record.maskBlob) {
+          const decodedMasks = await decodeMasksFromBlob(record.maskBlob);
+          if (decodedMasks) masks = { ...decodedMasks, frameKey: maskFrameKey(edits) };
+        }
+        if (masks) restoredMasks[record.id] = masks;
+        else { edits.bgBlur = 0; edits.aiSkin = 0; }
         restored.push({
           id: record.id,
           name: record.name,
@@ -467,7 +486,7 @@ export default function PhotoStudioApp() {
           width: decoded.width,
           height: decoded.height,
           thumbUrl: URL.createObjectURL(record.blob),
-          edits: { ...DEFAULT_EDITS, ...record.edits, crop: clampCrop(record.edits?.crop ?? DEFAULT_EDITS.crop) },
+          edits,
           strokes: Array.isArray(record.strokes) ? record.strokes : [],
           past: Array.isArray(record.past) ? record.past.map(toState) : [],
           future: Array.isArray(record.future) ? record.future.map(toState) : [],
@@ -479,6 +498,7 @@ export default function PhotoStudioApp() {
     setBusy('');
     if (!restored.length) { flash('Phiên đã cũ, không khôi phục được ảnh nào'); void clearSession(); setRestorable(null); return; }
     setPhotos(restored);
+    setAiMasks(restoredMasks);
     setActiveId(restorable.activeId && restored.some((item) => item.id === restorable.activeId) ? restorable.activeId : restored[0].id);
     setRestorable(null);
     flash('Đã khôi phục phiên chỉnh sửa');
@@ -727,12 +747,18 @@ export default function PhotoStudioApp() {
     const meta = EXPORT_FORMAT_META[exportFormat];
     const tier = exportSize === 'full' ? null : exportSize;
     const size = croppedSize(item);
+    // Mặt nạ AI còn khớp khung ảnh thì áp hiệu ứng AI cho bản xuất như bản xem trước.
+    const masks = aiMasks[item.id];
+    const exportMasks: PhotoMasks | undefined = masks && masks.frameKey === maskFrameKey(item.edits) && (item.edits.bgBlur > 0 || item.edits.aiSkin > 0)
+      ? { width: masks.width, height: masks.height, person: masks.person, skin: masks.skin }
+      : undefined;
     // Đầu tiên render ở kích thước gốc hoặc thu về cạnh dài của mức (không phóng
     // to trong pipeline — chất lượng phóng to xử lý riêng bên dưới).
     const canvas = renderPhoto(item.bitmap, item.edits, {
       maxLongEdge: tier ? Math.min(TIER_LONG_EDGE[tier], Math.max(size.width, size.height)) : 0,
       background: exportFormat === 'jpeg' ? '#ffffff' : undefined,
       strokes: item.strokes,
+      masks: exportMasks,
     });
     let out = canvas;
     if (tier) {
@@ -979,187 +1005,85 @@ export default function PhotoStudioApp() {
               </div>
 
               {tool === 'filters' && activeItem && (
-                <div className="photo-tabbody" role="tabpanel">
-                  {PRESET_GROUPS.map((group) => (
-                    <div className="photo-preset-group" key={group.id}>
-                      <div className="photo-preset-group-head">
-                        <strong>{group.label}</strong>
-                        <span>{group.note}</span>
-                      </div>
-                      <div className="photo-preset-grid">
-                        {PHOTO_PRESETS.filter((preset) => preset.group === group.id).map((preset) => (
-                          <button
-                            type="button"
-                            key={preset.id}
-                            className={`photo-preset ${activeItem.edits.preset === preset.id ? 'active' : ''}`}
-                            onClick={() => {
-                              const next = applyPreset(activeItem.edits, preset);
-                              patchActiveEdits({ ...next }, snapshotState(activeItem));
-                            }}
-                          >
-                            <PresetThumb bitmap={activeItem.bitmap} preset={preset} />
-                            <strong>{preset.label}</strong>
-                            <span>{preset.hint}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <PhotoFiltersPanel
+                  edits={activeItem.edits}
+                  bitmap={activeItem.bitmap}
+                  onApplyPreset={(preset) => {
+                    const next = applyPreset(activeItem.edits, preset);
+                    patchActiveEdits({ ...next }, snapshotState(activeItem));
+                  }}
+                />
+              )}
+
+              {tool === 'ai' && activeItem && (
+                <PhotoAIPanel
+                  edits={activeItem.edits}
+                  hasMasks={Boolean(activeMaskEntry)}
+                  masksValid={masksValid}
+                  aiBusy={aiBusy}
+                  busy={Boolean(busy)}
+                  onBegin={beginGesture}
+                  onEnd={endGesture}
+                  onPatch={updateActive}
+                  onAnalyze={() => void requestAiAnalysis()}
+                />
               )}
 
               {tool === 'beauty' && activeItem && (
-                <div className="photo-tabbody" role="tabpanel">
-                  <div className="photo-beauty-block">
-                    <EditSlider label="Mịn da" value={activeItem.edits.smoothSkin} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ smoothSkin: value })} onCommit={endGesture} />
-                    <EditSlider label="Tông màu da" value={activeItem.edits.skinTone} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ skinTone: value })} onCommit={endGesture} />
-                    <button className="photo-reset-link" onClick={() => {
-                      beginGesture();
-                      updateActive({ smoothSkin: 0, skinTone: 0 });
-                      endGesture();
-                    }}><RefreshCw size={13} />Đưa hai thanh về mặc định</button>
-                  </div>
-                  <div className="photo-beauty-tools">
-                    {RETOUCH_BRUSHES.map((entry) => (
-                      <button
-                        key={entry.tool}
-                        type="button"
-                        className={`photo-beauty-tool ${retouchTool === entry.tool ? 'active' : ''}`}
-                        onClick={() => setRetouchTool((current) => (current === entry.tool ? 'none' : entry.tool))}
-                      >
-                        <entry.icon size={15} />
-                        <strong>{entry.label}</strong>
-                        <span>{entry.hint}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {retouchTool !== 'none' && (
-                    <div className="photo-beauty-block">
-                      <EditSlider label="Kích cỡ cọ" value={brushSize} min={6} max={100} onBegin={() => undefined} onChange={(value) => setBrushSize(value)} onCommit={() => undefined} />
-                      {retouchTool === 'lip' && (
-                        <div className="photo-lip-shades" role="radiogroup" aria-label="Màu môi">
-                          {RETOUCH_LIP_SHADES.map((shade) => (
-                            <button
-                              key={shade.id}
-                              type="button"
-                              className={`photo-lip-shade ${lipShade === shade.hex ? 'active' : ''}`}
-                              style={{ background: shade.hex }}
-                              onClick={() => setLipShade(shade.hex)}
-                              aria-label={`Màu môi ${shade.label}`}
-                              title={shade.label}
-                            />
-                          ))}
-                        </div>
-                      )}
-                      <p className="photo-crop-hint">Chạm hoặc kéo trực tiếp trên ảnh. Mỗi đường kéo là một nét — bấm hoàn tác để xoá nét vừa vẽ.</p>
-                    </div>
-                  )}
-                  {retouchTool === 'none' && (
-                    <p className="photo-crop-hint">Chọn một dụng cụ bên trên để chấm mụn, tô môi hoặc làm trắng răng ngay trên ảnh. Thanh mịn da và tông màu da áp cho cả ảnh.</p>
-                  )}
-                  <button className="photo-ghost-button" onClick={clearStrokes} disabled={activeItem.strokes.length === 0}>
-                    <Eraser size={15} />Xoá nét đã vẽ{activeItem.strokes.length > 0 ? ` (${activeItem.strokes.length})` : ''}
-                  </button>
-                </div>
+                <PhotoBeautyPanel
+                  edits={activeItem.edits}
+                  strokesCount={activeItem.strokes.length}
+                  retouchTool={retouchTool}
+                  setRetouchTool={setRetouchTool}
+                  brushSize={brushSize}
+                  setBrushSize={setBrushSize}
+                  lipShade={lipShade}
+                  setLipShade={setLipShade}
+                  onBegin={beginGesture}
+                  onEnd={endGesture}
+                  onPatch={updateActive}
+                  onClearStrokes={clearStrokes}
+                />
               )}
 
               {tool === 'adjust' && activeItem && (
-                <div className="photo-tabbody" role="tabpanel">
-                  <EditSlider label="Độ phơi sáng" value={activeItem.edits.exposure} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ exposure: value })} onCommit={endGesture} />
-                  <EditSlider label="Độ sáng" value={activeItem.edits.brightness} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ brightness: value })} onCommit={endGesture} />
-                  <EditSlider label="Tương phản" value={activeItem.edits.contrast} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ contrast: value })} onCommit={endGesture} />
-                  <EditSlider label="Bão hòa" value={activeItem.edits.saturation} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ saturation: value })} onCommit={endGesture} />
-                  <EditSlider label="Nhiệt độ màu" value={activeItem.edits.temperature} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ temperature: value })} onCommit={endGesture} />
-                  <EditSlider label="Sắc xanh — hồng" value={activeItem.edits.tint} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ tint: value })} onCommit={endGesture} />
-                  <EditSlider label="Điểm sáng" value={activeItem.edits.highlights} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ highlights: value })} onCommit={endGesture} />
-                  <EditSlider label="Khuôn tối" value={activeItem.edits.shadows} min={-100} max={100} format={formatSigned} onBegin={beginGesture} onChange={(value) => updateActive({ shadows: value })} onCommit={endGesture} />
-                  <EditSlider label="Độ sắc nét" value={activeItem.edits.sharpen} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ sharpen: value })} onCommit={endGesture} />
-                  <EditSlider label="Vignette" value={activeItem.edits.vignette} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ vignette: value })} onCommit={endGesture} />
-                  <EditSlider label="Hạt phim" value={activeItem.edits.grain} min={0} max={100} onBegin={beginGesture} onChange={(value) => updateActive({ grain: value })} onCommit={endGesture} />
-                  <button className="photo-reset-link" onClick={() => {
-                    beginGesture();
-                    updateActive({ exposure: 0, brightness: 0, contrast: 0, saturation: 0, temperature: 0, tint: 0, highlights: 0, shadows: 0, sharpen: 0, vignette: 0, grain: 0, smoothSkin: 0, skinTone: 0, preset: 'original' });
-                    endGesture();
-                  }}><RefreshCw size={13} />Đưa các thanh về mặc định</button>
-                </div>
+                <PhotoAdjustPanel
+                  edits={activeItem.edits}
+                  onBegin={beginGesture}
+                  onEnd={endGesture}
+                  onPatch={updateActive}
+                />
               )}
 
               {tool === 'frame' && activeItem && viewSize && (
-                <div className="photo-tabbody" role="tabpanel">
-                  <div className="photo-frame-row">
-                    <button className="photo-frame-button" onClick={() => rotatePhoto(-1)}><RotateCcw size={15} />Xoay trái</button>
-                    <button className="photo-frame-button" onClick={() => rotatePhoto(1)}><RotateCw size={15} />Xoay phải</button>
-                    <button className={`photo-frame-button ${activeItem.edits.flipH ? 'active' : ''}`} onClick={() => flipPhoto('h')}><FlipHorizontal size={15} />Lật ngang</button>
-                    <button className={`photo-frame-button ${activeItem.edits.flipV ? 'active' : ''}`} onClick={() => flipPhoto('v')}><FlipVertical size={15} />Lật dọc</button>
-                  </div>
-                  <div className="photo-crop-block">
-                    <button className={`photo-crop-toggle ${cropMode ? 'active' : ''}`} onClick={toggleCropMode}><Crop size={15} />{cropMode ? 'Tắt chế độ cắt' : 'Cắt ảnh'}</button>
-                    {cropMode && (
-                      <>
-                        <div className="photo-aspect-row">
-                          {ASPECT_OPTIONS.map((option) => (
-                            <button
-                              key={option.id}
-                              className={`photo-aspect ${cropAspect === option.id ? 'active' : ''}`}
-                              onClick={() => pickCropAspect(option.id)}
-                            >{option.label}</button>
-                          ))}
-                        </div>
-                        <p className="photo-crop-hint">Kéo khung để chọn vùng giữ lại — {Math.round(clampCrop(cropDraft ?? activeItem.edits.crop).w * viewSize.width)}×{Math.round(clampCrop(cropDraft ?? activeItem.edits.crop).h * viewSize.height)} px.</p>
-                        <div className="photo-crop-actions">
-                          <button className="photo-primary-button" onClick={applyCrop}><Check size={15} />Áp dụng</button>
-                          <button className="photo-ghost-button" onClick={toggleCropMode}><X size={15} />Huỷ</button>
-                        </div>
-                      </>
-                    )}
-                    {!cropMode && !isEdited({ ...DEFAULT_EDITS, rotate: activeItem.edits.rotate, flipH: activeItem.edits.flipH, flipV: activeItem.edits.flipV, crop: activeItem.edits.crop }) && (
-                      <p className="photo-crop-hint">Khung hình đang nguyên bản — bấm “Cắt ảnh” hoặc xoay, lật theo ý muốn.</p>
-                    )}
-                  </div>
-                </div>
+                <PhotoFramePanel
+                  edits={activeItem.edits}
+                  viewSize={viewSize}
+                  cropMode={cropMode}
+                  cropDraft={cropDraft}
+                  cropAspect={cropAspect}
+                  onRotate={rotatePhoto}
+                  onFlip={flipPhoto}
+                  onToggleCrop={toggleCropMode}
+                  onPickAspect={pickCropAspect}
+                  onApplyCrop={applyCrop}
+                />
               )}
 
               {tool === 'export' && activeItem && (
-                <div className="photo-tabbody" role="tabpanel">
-                  <label className="photo-field">
-                    <span>Định dạng</span>
-                    <div className="photo-field-options">
-                      {(Object.keys(EXPORT_FORMAT_META) as ExportFormat[]).map((format) => (
-                        <button
-                          key={format}
-                          className={`photo-aspect ${exportFormat === format ? 'active' : ''}`}
-                          onClick={() => setExportFormat(format)}
-                        >{EXPORT_FORMAT_META[format].label}</button>
-                      ))}
-                    </div>
-                  </label>
-                  {EXPORT_FORMAT_META[exportFormat].qualityAware && (
-                    <EditSlider label="Chất lượng nén" value={exportQuality} min={50} max={100} onBegin={() => undefined} onChange={setExportQuality} onCommit={() => undefined} />
-                  )}
-                  <label className="photo-field">
-                    <span>Độ phân giải xuất</span>
-                    <div className="photo-field-options">
-                      {SIZE_OPTIONS.map((option) => (
-                        <button
-                          key={option.value}
-                          className={`photo-aspect ${exportSize === option.value ? 'active' : ''}`}
-                          onClick={() => setExportSize(option.value)}
-                        >{option.label}</button>
-                      ))}
-                    </div>
-                  </label>
-                  <p className="photo-export-note photo-export-dims">{exportDimsLabel(activeItem)}</p>
-                  <div className="photo-export-actions">
-                    <button className="photo-primary-button" onClick={() => void exportActive()} disabled={Boolean(busy)}>
-                      {busy.startsWith('Đang xuất') ? <Loader2 className="spin" size={15} /> : <Download size={15} />}
-                      Tải ảnh này
-                    </button>
-                    <button className="photo-ghost-button" onClick={() => void exportAll()} disabled={Boolean(busy) || photos.length < 2}>
-                      <Download size={15} />Tải tất cả ({photos.length})
-                    </button>
-                  </div>
-                  <p className="photo-export-note">Tên file bắt đầu bằng “hp-photo-”. Mức 8K cần máy mạnh — thiếu RAM sẽ tự xuất kích thước gốc.</p>
-                </div>
+                <PhotoExportPanel
+                  busy={busy}
+                  photosCount={photos.length}
+                  exportFormat={exportFormat}
+                  onFormatChange={setExportFormat}
+                  exportQuality={exportQuality}
+                  onQualityChange={setExportQuality}
+                  exportSize={exportSize}
+                  onSizeChange={setExportSize}
+                  dimsLabel={exportDimsLabel(activeItem)}
+                  onExport={() => void exportActive()}
+                  onExportAll={() => void exportAll()}
+                />
               )}
 
               <div className="photo-side-footer">
@@ -1187,68 +1111,15 @@ export default function PhotoStudioApp() {
 
       {busy && <div className="photo-busy"><Loader2 className="spin" size={16} /><span>{busy}</span></div>}
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
+
+      {aiDialog && (
+        <PhotoAIDialog
+          phase={aiDialog.phase}
+          progress={aiDialog.progress}
+          onCancel={() => setAiDialog(null)}
+          onConfirm={() => void startAiModelDownload()}
+        />
+      )}
     </main>
-  );
-}
-
-// Thumbnail nhỏ cho từng preset — dựng thẳng từ ảnh đang chỉnh nên người
-// dùng thấy trước kết quả màu trước khi bấm.
-function PresetThumb({ bitmap, preset }: { bitmap: PhotoBitmap; preset: PhotoPreset }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    let cancelled = false;
-    const frame = window.requestAnimationFrame(() => {
-      if (cancelled) return;
-      try {
-        const rendered = renderPhoto(bitmap, { ...DEFAULT_EDITS, ...preset.edits }, { maxLongEdge: 150 });
-        canvas.width = rendered.width;
-        canvas.height = rendered.height;
-        canvas.getContext('2d')!.drawImage(rendered, 0, 0);
-      } catch {
-        // Ảnh nguồn chưa giải mã xong — bỏ qua khung này.
-      }
-    });
-    return () => { cancelled = true; window.cancelAnimationFrame(frame); };
-  }, [bitmap, preset]);
-  return <canvas ref={ref} className="photo-preset-thumb" aria-hidden="true" />;
-}
-
-function EditSlider({
-  label,
-  value,
-  min,
-  max,
-  format,
-  onBegin,
-  onChange,
-  onCommit,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  format?: (value: number) => string;
-  onBegin: () => void;
-  onChange: (value: number) => void;
-  onCommit: () => void;
-}) {
-  return (
-    <div className="edit-slider">
-      <div className="edit-slider-top"><span>{label}</span><strong>{format ? format(value) : value}</strong></div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        aria-label={label}
-        onPointerDown={onBegin}
-        onChange={(event) => onChange(Number(event.target.value))}
-        onPointerUp={onCommit}
-        onBlur={onCommit}
-        onKeyUp={onCommit}
-      />
-    </div>
   );
 }
