@@ -12,6 +12,9 @@ export type SessionPhoto = {
   strokes: RetouchStroke[];
   past: PhotoState[];
   future: PhotoState[];
+  // Mặt nạ AI tách người đóng gói thành PNG (nếu đã phân tích) — khôi phục
+  // phiên giữ nguyên hiệu ứng AI mà không phải phân tích lại.
+  maskBlob?: Blob;
 };
 
 export type PhotoSession = {

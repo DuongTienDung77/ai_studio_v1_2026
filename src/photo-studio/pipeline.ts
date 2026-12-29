@@ -19,6 +19,8 @@ export type PhotoEdits = {
   grain: number; // 0..100
   smoothSkin: number; // 0..100, làm mịn da tần suất thấp
   skinTone: number; // -100..100, lạnh → ấm hồng cho vùng da
+  bgBlur: number; // 0..100, làm mờ phông theo mặt nạ AI tách người (chạy trên máy)
+  aiSkin: number; // 0..100, mịn da riêng vùng da nhận diện bằng AI (chạy trên máy)
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -42,6 +44,8 @@ export const DEFAULT_EDITS: PhotoEdits = {
   grain: 0,
   smoothSkin: 0,
   skinTone: 0,
+  bgBlur: 0,
+  aiSkin: 0,
   rotate: 0,
   flipH: false,
   flipV: false,
@@ -96,6 +100,7 @@ export const PHOTO_PRESETS: PhotoPreset[] = [
 const PRESET_FIELDS: (keyof PhotoEdits)[] = [
   'exposure', 'brightness', 'contrast', 'saturation', 'temperature', 'tint',
   'highlights', 'shadows', 'sharpen', 'vignette', 'grain', 'smoothSkin', 'skinTone',
+  'bgBlur', 'aiSkin',
 ];
 
 export function applyPreset(current: PhotoEdits, preset: PhotoPreset): PhotoEdits {
@@ -152,6 +157,30 @@ export function remapCrop(crop: CropRect, change: GeometryChange): CropRect {
   }
 }
 
+// Mặt nạ AI tách người — chuẩn hoá theo khung ảnh lúc phân tích. Hai kênh:
+// "person" (người/đối tượng chính, ngược nền) và "skin" (da mặt + da thân).
+export type PhotoMasks = {
+  width: number;
+  height: number;
+  person: Uint8Array; // 0..255 mỗi pixel
+  skin: Uint8Array; // 0..255 mỗi pixel
+};
+
+// Khóa khung ảnh lúc phân tích mặt nạ. Người dùng xoay/lật/cắt sau khi phân
+// tích thì mặt nạ cũ lệch khung — so sánh khóa để buộc phân tích lại.
+export function maskFrameKey(edits: PhotoEdits): string {
+  const crop = clampCrop(edits.crop);
+  return [
+    edits.rotate,
+    edits.flipH ? 1 : 0,
+    edits.flipV ? 1 : 0,
+    crop.x.toFixed(4),
+    crop.y.toFixed(4),
+    crop.w.toFixed(4),
+    crop.h.toFixed(4),
+  ].join('|');
+}
+
 let noiseTile: HTMLCanvasElement | null = null;
 
 function getNoiseTile(): HTMLCanvasElement {
@@ -187,7 +216,7 @@ function sourceSize(source: PhotoSource): { width: number; height: number } {
 export function renderPhoto(
   source: PhotoSource,
   edits: PhotoEdits,
-  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[] } = {},
+  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[]; masks?: PhotoMasks } = {},
 ): HTMLCanvasElement {
   const { width: sw, height: sh } = sourceSize(source);
   const swap = edits.rotate === 90 || edits.rotate === 270;
@@ -232,6 +261,8 @@ export function renderPhoto(
   applyTone(ctx, outW, outH, edits);
   applySkinTone(ctx, outW, outH, edits.skinTone);
   applySkinSmoothing(ctx, outW, outH, edits.smoothSkin);
+  if (options.masks && edits.bgBlur > 0) applyMaskedBlur(ctx, outW, outH, options.masks, edits.bgBlur, 'person');
+  if (options.masks && edits.aiSkin > 0) applyMaskedBlur(ctx, outW, outH, options.masks, edits.aiSkin, 'skin');
   if (edits.sharpen > 0) applySharpen(ctx, outW, outH, edits.sharpen / 100 * 0.5);
   if (edits.vignette > 0) applyVignette(ctx, outW, outH, edits.vignette / 100);
   if (edits.grain > 0) applyGrain(ctx, outW, outH, edits.grain / 100);
@@ -385,9 +416,71 @@ function clampByte(value: number): number {
   return value < 0 ? 0 : value > 255 ? 255 : value;
 }
 
+// ---- AI trên máy: làm mờ phông / mịn da theo mặt nạ tách người ----
+
+// Hoà bản làm mờ vào bản gốc qua mặt nạ AI (person hoặc skin). Mặt nạ ở độ
+// phân giải mô hình (256×256) được phóng lên kèm nội suy mềm nên mép chuyển
+// tự nhiên, không cắt sắc. Chỉ dùng canvas + filter như phần mịn da thường.
+function applyMaskedBlur(
+  ctx: CanvasRenderingContext2D,
+  width: number,
+  height: number,
+  masks: PhotoMasks,
+  strength: number,
+  channel: 'person' | 'skin',
+): void {
+  if (width < 4 || height < 4 || strength <= 0) return;
+  if (!('filter' in ctx) || typeof document === 'undefined') return;
+  const values = channel === 'person' ? masks.person : masks.skin;
+  if (values.length < masks.width * masks.height) return;
+  const unit = Math.min(width, height);
+  const blurRadius = channel === 'person'
+    ? unit * 0.014 * (0.3 + strength / 100)
+    : Math.max(1.5, unit * 0.0055 * (0.35 + strength / 100));
+  // Độ mạnh đi vào kênh alpha của mặt nạ: person là làm mờ thật (mạnh gần đầy),
+  // skin hoà nhẹ như mịn da thường.
+  const maskAlpha = channel === 'person' ? 0.72 + (strength / 100) * 0.2 : 0.3 + (strength / 100) * 0.45;
+
+  const blurred = document.createElement('canvas');
+  blurred.width = width;
+  blurred.height = height;
+  const bctx = blurred.getContext('2d');
+  if (!bctx) return;
+  bctx.filter = `blur(${blurRadius.toFixed(2)}px)`;
+  bctx.drawImage(ctx.canvas, 0, 0);
+  bctx.filter = 'none';
+
+  const maskTile = document.createElement('canvas');
+  maskTile.width = Math.max(1, masks.width);
+  maskTile.height = Math.max(1, masks.height);
+  const mctx = maskTile.getContext('2d');
+  if (!mctx) return;
+  const image = mctx.createImageData(maskTile.width, maskTile.height);
+  for (let index = 0; index < masks.width * masks.height; index++) {
+    const offset = index * 4;
+    image.data[offset] = 255;
+    image.data[offset + 1] = 255;
+    image.data[offset + 2] = 255;
+    image.data[offset + 3] = Math.min(255, Math.round((values[index] / 255) * maskAlpha * 255));
+  }
+  mctx.putImageData(image, 0, 0);
+
+  const layer = document.createElement('canvas');
+  layer.width = width;
+  layer.height = height;
+  const lctx = layer.getContext('2d');
+  if (!lctx) return;
+  lctx.drawImage(blurred, 0, 0);
+  lctx.globalCompositeOperation = 'destination-in';
+  lctx.imageSmoothingEnabled = true;
+  lctx.imageSmoothingQuality = 'high';
+  lctx.drawImage(maskTile, 0, 0, width, height);
+  ctx.drawImage(layer, 0, 0);
+}
+
 // ---- Tẩy mụn / màu môi / trắng răng: nét cọ lưu vector, vẽ lại khi render ----
 
-export type RetouchTool = 'heal' | 'lip' | 'whiten';
+export type RetouchTool = 'heal' | 'lip' | 'whiten' | 'erase';
 
 export type RetouchPoint = { x: number; y: number }; // chuẩn hoá theo khung ảnh đã cắt
 
@@ -476,6 +569,24 @@ function drawRetouchDab(
     ctx.globalCompositeOperation = 'soft-light';
     ctx.globalAlpha = 0.34;
     paintSoftColor(ctx, x, y, radius, shade);
+    ctx.restore();
+    return;
+  }
+  if (tool === 'erase') {
+    // Xóa khối ảnh: lấy nền quanh vùng quét, hoà mạnh rồi đè kín — quét vài
+    // lần để vật thể nhỏ (dây, rác, vết bẩn nền) tan dần vào nền xung quanh.
+    const pad = radius * 1.6;
+    const box = radius + pad;
+    const sample = getScratchCanvas(Math.ceil(box * 2), Math.ceil(box * 2));
+    if (!sample) return;
+    const sctx = sample.getContext('2d')!;
+    sctx.clearRect(0, 0, sample.width, sample.height);
+    sctx.filter = `blur(${(radius * 0.62).toFixed(2)}px)`;
+    sctx.drawImage(ctx.canvas, x - box, y - box, box * 2, box * 2, 0, 0, box * 2, box * 2);
+    sctx.filter = 'none';
+    ctx.save();
+    ctx.globalAlpha = 0.9;
+    ctx.drawImage(sample, x - box, y - box);
     ctx.restore();
     return;
   }
