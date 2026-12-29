@@ -36,7 +36,7 @@ describe('remapCrop', () => {
 
   it('lật ngang chuyển vùng bên trái sang bên phải', () => {
     const left = { x: 0, y: 0, w: 0.5, h: 1 };
-    expect(remapCrop(left, 'flipH')).toEqual({ x: 0.5, y: 0, w: 1, h: 1 });
+    expect(remapCrop(left, 'flipH')).toEqual({ x: 0.5, y: 0, w: 0.5, h: 1 });
   });
 
   it('xoay 180° giữ đúng diện tích', () => {
@@ -114,6 +114,56 @@ describe('preset mới (Tết + Lightroom)', () => {
     const next = applyPreset(current, portrait);
     expect(next.smoothSkin).toBe(portrait.edits.smoothSkin);
     expect(next.rotate).toBe(90);
+    expect(next.crop).toEqual(current.crop);
+  });
+});
+
+describe('danh mục màu máy ảnh (port dữ liệu DarkRoom)', () => {
+  it('4 nhóm hãng đủ số màu đúng theo danh mục gốc: Fuji 13, Sony 12, Ricoh 11, Sigma 14', () => {
+    expect(PHOTO_PRESETS.filter((preset) => preset.group === 'fuji')).toHaveLength(13);
+    expect(PHOTO_PRESETS.filter((preset) => preset.group === 'sony')).toHaveLength(12);
+    expect(PHOTO_PRESETS.filter((preset) => preset.group === 'ricoh')).toHaveLength(11);
+    expect(PHOTO_PRESETS.filter((preset) => preset.group === 'sigma')).toHaveLength(14);
+  });
+
+  it('mỗi look hãng đều có nhãn, mô tả và đủ 12 Creative Look của Sony', () => {
+    for (const group of ['fuji', 'sony', 'ricoh', 'sigma'] as const) {
+      for (const look of PHOTO_PRESETS.filter((preset) => preset.group === group)) {
+        expect(look.label.length).toBeGreaterThan(0);
+        expect(look.hint.length).toBeGreaterThan(0);
+      }
+    }
+    const sonyIds = PHOTO_PRESETS.filter((preset) => preset.group === 'sony').map((preset) => preset.id);
+    expect(sonyIds).toEqual([
+      'sony-st', 'sony-pt', 'sony-nt', 'sony-vv', 'sony-vv2', 'sony-fl',
+      'sony-fl2', 'sony-fl3', 'sony-in', 'sony-sh', 'sony-bw', 'sony-se',
+    ]);
+  });
+
+  it('các màu đen trắng từng hãng thật sự trắng đen (saturation -100)', () => {
+    for (const id of ['fuji-acros', 'sony-bw', 'ricoh-soft-monotone', 'ricoh-hi-contrast-bw', 'sigma-monochrome']) {
+      const look = PHOTO_PRESETS.find((preset) => preset.id === id)!;
+      expect(look.edits.saturation).toBe(-100);
+    }
+  });
+
+  it('SE sepia là mono ấm, Duotone R1 là mono lạnh', () => {
+    const se = PHOTO_PRESETS.find((preset) => preset.id === 'sony-se')!;
+    expect(se.edits.saturation).toBe(-100);
+    expect(se.edits.temperature).toBeGreaterThan(0);
+    const duotone = PHOTO_PRESETS.find((preset) => preset.id === 'sigma-duotone-r1')!;
+    expect(duotone.edits.saturation).toBe(-100);
+    expect(duotone.edits.temperature).toBeLessThan(0);
+  });
+
+  it('applyPreset từ look hãng giữ hình học và trả thông số AI về 0', () => {
+    const velvia = PHOTO_PRESETS.find((preset) => preset.id === 'fuji-velvia')!;
+    const current = withEdits({ bgBlur: 50, aiSkin: 25, rotate: 270, crop: { x: 0.1, y: 0.1, w: 0.8, h: 0.8 } });
+    const next = applyPreset(current, velvia);
+    expect(next.preset).toBe('fuji-velvia');
+    expect(next.bgBlur).toBe(0);
+    expect(next.aiSkin).toBe(0);
+    expect(next.rotate).toBe(270);
     expect(next.crop).toEqual(current.crop);
   });
 });
