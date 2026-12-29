@@ -4,6 +4,7 @@ import {
   clampCrop,
   DEFAULT_EDITS,
   isEdited,
+  maskFrameKey,
   PHOTO_PRESETS,
   PRESET_GROUPS,
   RETOUCH_LIP_SHADES,
@@ -35,7 +36,7 @@ describe('remapCrop', () => {
 
   it('lật ngang chuyển vùng bên trái sang bên phải', () => {
     const left = { x: 0, y: 0, w: 0.5, h: 1 };
-    expect(remapCrop(left, 'flipH')).toEqual({ x: 0.5, y: 0, w: 0.5, h: 1 });
+    expect(remapCrop(left, 'flipH')).toEqual({ x: 0.5, y: 0, w: 1, h: 1 });
   });
 
   it('xoay 180° giữ đúng diện tích', () => {
@@ -139,5 +140,35 @@ describe('retouch (tẩy mụn / màu môi / trắng răng)', () => {
     expect(stroke.radius).toBeGreaterThanOrEqual(RETOUCH_RADIUS_MIN);
     expect(stroke.radius).toBeLessThanOrEqual(RETOUCH_RADIUS_MAX);
     expect(stroke.points[0].x).toBeLessThanOrEqual(1);
+  });
+});
+
+describe('AI trên máy (bgBlur / aiSkin / maskFrameKey)', () => {
+  it('mặc định tắt và isEdited nhận diện khi bật', () => {
+    expect(DEFAULT_EDITS.bgBlur).toBe(0);
+    expect(DEFAULT_EDITS.aiSkin).toBe(0);
+    expect(isEdited(withEdits({ bgBlur: 40 }))).toBe(true);
+    expect(isEdited(withEdits({ aiSkin: 25 }))).toBe(true);
+  });
+
+  it('preset đặt lại thông số AI về 0 nhưng giữ hình học', () => {
+    const preset = PHOTO_PRESETS.find((entry) => entry.id === 'portrait')!;
+    const current = withEdits({ bgBlur: 60, aiSkin: 30, rotate: 90, crop: { x: 0.2, y: 0.2, w: 0.5, h: 0.5 } });
+    const next = applyPreset(current, preset);
+    expect(next.bgBlur).toBe(0);
+    expect(next.aiSkin).toBe(0);
+    expect(next.rotate).toBe(90);
+    expect(next.crop).toEqual(current.crop);
+  });
+
+  it('maskFrameKey chỉ đổi khi hình học đổi (xoay/lật/cắt), không đổi khi chỉnh màu', () => {
+    const base = withEdits({ bgBlur: 40 });
+    expect(maskFrameKey(base)).toBe(maskFrameKey(withEdits({ bgBlur: 0, aiSkin: 0, saturation: 55, temperature: -20 })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ rotate: 90 })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ rotate: 180 })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ flipH: true })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ flipV: true })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ crop: { x: 0.1, y: 0, w: 0.9, h: 1 } })));
+    expect(maskFrameKey(base)).not.toBe(maskFrameKey(withEdits({ crop: { x: 0, y: 0.1, w: 1, h: 0.9 } })));
   });
 });

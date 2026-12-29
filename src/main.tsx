@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import App from './App';
 import './ai-studio/tailwind.css';
 import './styles.css';
+import './photo-studio/photo-ai.css';
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

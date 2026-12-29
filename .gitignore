@@ -29,3 +29,6 @@ scripts/.gh-*
 .gh-device.json
 tool-results/
 bun.lock
+
+# Mo hinh AI chay tren may (tai luc chay tu may chu Google MediaPipe; file tu host upload rieng)
+public/models/*.tflite
