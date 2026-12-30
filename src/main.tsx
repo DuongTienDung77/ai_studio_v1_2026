@@ -4,6 +4,7 @@ import App from './App';
 import './ai-studio/tailwind.css';
 import './styles.css';
 import './photo-studio/photo-ai.css';
+import './liquid-glass.css';
 
 createRoot(document.getElementById('root')!).render(
   <React.StrictMode>

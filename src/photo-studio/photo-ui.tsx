@@ -116,21 +116,91 @@ function groupDefaultOpen(id: PresetGroupId, activeGroup: PresetGroupId | undefi
   return id === 'tet' || id === 'studio' || id === 'core' || id === activeGroup;
 }
 
+export type SessionLut = { id: string; title: string };
+
 export function PhotoFiltersPanel({
   edits,
   bitmap,
+  luts,
+  onAddLut,
+  onPickLut,
+  onRemoveLut,
   onApplyPreset,
+  onBegin,
+  onPatch,
+  onEnd,
 }: {
   edits: PhotoEdits;
   bitmap: PhotoBitmap;
+  luts: SessionLut[];
+  onAddLut: (files: FileList | null) => void;
+  onPickLut: (id: string) => void;
+  onRemoveLut: (id: string) => void;
   onApplyPreset: (preset: PhotoPreset) => void;
+  onBegin: () => void;
+  onPatch: (patch: Partial<PhotoEdits>) => void;
+  onEnd: () => void;
 }) {
   const activeGroup = PHOTO_PRESETS.find((preset) => preset.id === edits.preset)?.group;
   const [toggled, setToggled] = useState<Partial<Record<PresetGroupId, boolean>>>({});
   const isOpen = (id: PresetGroupId) => toggled[id] ?? groupDefaultOpen(id, activeGroup);
+  const lutInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="photo-tabbody" role="tabpanel">
+      {/* LUT .cube riêng của người dùng — tính năng cốt lõi của Render LUT,
+          chạy 100% trên thiết bị. Đặt đầu tiên để nổi bật. */}
+      <div className="photo-lut-block">
+        <div className="photo-lut-head">
+          <strong>LUT riêng · .cube</strong>
+          <span>Tệp LUT của bạn — áp cho mọi ảnh trong phiên</span>
+        </div>
+        <button type="button" className="photo-lut-add" onClick={() => lutInputRef.current?.click()}>
+          <Palette size={15} />
+          <span>Thêm LUT</span>
+          <small>Chọn một hoặc nhiều tệp .cube</small>
+        </button>
+        <input
+          ref={lutInputRef}
+          className="hidden-input"
+          type="file"
+          accept=".cube,.txt"
+          multiple
+          onChange={(event) => { onAddLut(event.target.files); event.currentTarget.value = ''; }}
+        />
+        {luts.length > 0 && (
+          <div className="photo-lut-chips">
+            {luts.map((lut) => (
+              <div key={lut.id} className={`photo-lut-chip ${edits.lutId === lut.id ? 'active' : ''}`}>
+                <button type="button" onClick={() => onPickLut(lut.id)} title={`Dùng LUT ${lut.title}`}>
+                  <Palette size={13} />
+                  <span>{lut.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="photo-lut-remove"
+                  aria-label={`Xoá LUT ${lut.title}`}
+                  onClick={() => onRemoveLut(lut.id)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {edits.lutId && (
+          <EditSlider
+            label="Cường độ LUT"
+            value={edits.lutIntensity}
+            min={0}
+            max={100}
+            format={(value) => `${value}%`}
+            onBegin={onBegin}
+            onChange={(value) => onPatch({ lutIntensity: value })}
+            onCommit={onEnd}
+          />
+        )}
+      </div>
       {PRESET_GROUPS.map((group) => {
         const presets = PHOTO_PRESETS.filter((preset) => preset.group === group.id);
         const open = isOpen(group.id);

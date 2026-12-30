@@ -2,6 +2,8 @@
 // tested in node; renderPhoto() applies the full chain on a canvas. All edits
 // are deterministic: preview and export share this exact code path.
 
+import { mixLutPixels, type ParsedCubeLut } from './lut';
+
 export type CropRect = { x: number; y: number; w: number; h: number };
 
 export type PhotoEdits = {
@@ -21,6 +23,8 @@ export type PhotoEdits = {
   skinTone: number; // -100..100, lạnh → ấm hồng cho vùng da
   bgBlur: number; // 0..100, làm mờ phông theo mặt nạ AI tách người (chạy trên máy)
   aiSkin: number; // 0..100, mịn da riêng vùng da nhận diện bằng AI (chạy trên máy)
+  lutId: string; // id của LUT .cube đã nạp trong phiên ("" = không dùng)
+  lutIntensity: number; // 0..100 — thanh "Cường độ LUT" của Render LUT
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -46,6 +50,8 @@ export const DEFAULT_EDITS: PhotoEdits = {
   skinTone: 0,
   bgBlur: 0,
   aiSkin: 0,
+  lutId: '',
+  lutIntensity: 100,
   rotate: 0,
   flipH: false,
   flipV: false,
@@ -163,13 +169,16 @@ const PRESET_FIELDS: (keyof PhotoEdits)[] = [
 ];
 
 export function applyPreset(current: PhotoEdits, preset: PhotoPreset): PhotoEdits {
-  // Tone/color reset to the preset's values; geometry (rotate/flip/crop) stays.
+  // Tone/color reset to the preset's values; geometry (rotate/flip/crop) and
+  // LUT .cube riêng (lớp màu độc lập) survive.
   const reset: PhotoEdits = {
     ...DEFAULT_EDITS,
     rotate: current.rotate,
     flipH: current.flipH,
     flipV: current.flipV,
     crop: { ...current.crop },
+    lutId: current.lutId,
+    lutIntensity: current.lutIntensity,
   };
   return { ...reset, ...preset.edits, preset: preset.id };
 }
@@ -178,6 +187,7 @@ export function isEdited(edits: PhotoEdits): boolean {
   return (
     edits.preset !== 'original' || edits.rotate !== 0 || edits.flipH || edits.flipV ||
     edits.crop.x !== 0 || edits.crop.y !== 0 || edits.crop.w !== 1 || edits.crop.h !== 1 ||
+    edits.lutId !== '' ||
     PRESET_FIELDS.some((field) => (edits[field] as number) !== (DEFAULT_EDITS[field] as number))
   );
 }
@@ -270,12 +280,12 @@ function sourceSize(source: PhotoSource): { width: number; height: number } {
   return { width: source.width, height: source.height };
 }
 
-// Full pipeline: transform → crop → tone/color pixel loop → sharpen →
-// vignette → grain. `maxLongEdge` downscales the output (0 = keep full size).
+// Full pipeline: transform → crop → tone/color pixel loop → LUT .cube →
+// sharpen → vignette → grain. `maxLongEdge` downscales the output (0 = keep full size).
 export function renderPhoto(
   source: PhotoSource,
   edits: PhotoEdits,
-  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[]; masks?: PhotoMasks } = {},
+  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[]; masks?: PhotoMasks; lut?: ParsedCubeLut } = {},
 ): HTMLCanvasElement {
   const { width: sw, height: sh } = sourceSize(source);
   const swap = edits.rotate === 90 || edits.rotate === 270;
@@ -322,6 +332,13 @@ export function renderPhoto(
   applySkinSmoothing(ctx, outW, outH, edits.smoothSkin);
   if (options.masks && edits.bgBlur > 0) applyMaskedBlur(ctx, outW, outH, options.masks, edits.bgBlur, 'person');
   if (options.masks && edits.aiSkin > 0) applyMaskedBlur(ctx, outW, outH, options.masks, edits.aiSkin, 'skin');
+  // LUT .cube áp lên ảnh đã phát triển, trước các bước hoàn thiện (nét/vignette/hạt) —
+  // đúng thứ tự "LUT màu + chỉnh riêng" của Render LUT.
+  if (options.lut && edits.lutIntensity > 0) {
+    const imageData = ctx.getImageData(0, 0, outW, outH);
+    mixLutPixels(imageData.data, options.lut, edits.lutIntensity);
+    ctx.putImageData(imageData, 0, 0);
+  }
   if (edits.sharpen > 0) applySharpen(ctx, outW, outH, edits.sharpen / 100 * 0.5);
   if (edits.vignette > 0) applyVignette(ctx, outW, outH, edits.vignette / 100);
   if (edits.grain > 0) applyGrain(ctx, outW, outH, edits.grain / 100);
