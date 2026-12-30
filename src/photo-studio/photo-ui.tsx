@@ -15,6 +15,7 @@ import {
   Eraser,
   FlipHorizontal,
   FlipVertical,
+  Layers,
   Loader2,
   Palette,
   RefreshCw,
@@ -30,12 +31,14 @@ import {
   DEFAULT_EDITS,
   EXPORT_FORMAT_META,
   isEdited,
+  OVERLAY_MODES,
   PHOTO_PRESETS,
   PRESET_GROUPS,
   renderPhoto,
   RETOUCH_LIP_SHADES,
   type CropRect,
   type ExportFormat,
+  type OverlayMode,
   type PhotoEdits,
   type PhotoPreset,
   type PresetGroupId,
@@ -117,6 +120,7 @@ function groupDefaultOpen(id: PresetGroupId, activeGroup: PresetGroupId | undefi
 }
 
 export type SessionLut = { id: string; title: string };
+export type SessionOverlay = { id: string; title: string };
 
 export function PhotoFiltersPanel({
   edits,
@@ -125,6 +129,10 @@ export function PhotoFiltersPanel({
   onAddLut,
   onPickLut,
   onRemoveLut,
+  overlays,
+  onAddOverlay,
+  onPickOverlay,
+  onRemoveOverlay,
   onApplyPreset,
   onBegin,
   onPatch,
@@ -136,6 +144,10 @@ export function PhotoFiltersPanel({
   onAddLut: (files: FileList | null) => void;
   onPickLut: (id: string) => void;
   onRemoveLut: (id: string) => void;
+  overlays: SessionOverlay[];
+  onAddOverlay: (files: FileList | null) => void;
+  onPickOverlay: (id: string) => void;
+  onRemoveOverlay: (id: string) => void;
   onApplyPreset: (preset: PhotoPreset) => void;
   onBegin: () => void;
   onPatch: (patch: Partial<PhotoEdits>) => void;
@@ -145,6 +157,7 @@ export function PhotoFiltersPanel({
   const [toggled, setToggled] = useState<Partial<Record<PresetGroupId, boolean>>>({});
   const isOpen = (id: PresetGroupId) => toggled[id] ?? groupDefaultOpen(id, activeGroup);
   const lutInputRef = useRef<HTMLInputElement>(null);
+  const overlayInputRef = useRef<HTMLInputElement>(null);
 
   return (
     <div className="photo-tabbody" role="tabpanel">
@@ -201,6 +214,73 @@ export function PhotoFiltersPanel({
           />
         )}
       </div>
+      {/* Lớp phủ ảnh — tính năng "Lớp phủ" của Render LUT: nạp ảnh phủ (ánh rò,
+          texture, gradient...) chọn kiểu hoà trộn, chạy trên máy. */}
+      <div className="photo-lut-block">
+        <div className="photo-lut-head">
+          <strong>Lớp phủ ảnh</strong>
+          <span>Nạp ảnh phủ (ánh rò, texture, gradient) — áp cho mọi ảnh trong phiên</span>
+        </div>
+        <button type="button" className="photo-lut-add" onClick={() => overlayInputRef.current?.click()}>
+          <Layers size={15} />
+          <span>Thêm lớp phủ</span>
+          <small>Chọn một hoặc nhiều ảnh PNG/JPG</small>
+        </button>
+        <input
+          ref={overlayInputRef}
+          className="hidden-input"
+          type="file"
+          accept="image/png,image/jpeg,image/webp"
+          multiple
+          onChange={(event) => { onAddOverlay(event.target.files); event.currentTarget.value = ''; }}
+        />
+        {overlays.length > 0 && (
+          <div className="photo-lut-chips">
+            {overlays.map((overlay) => (
+              <div key={overlay.id} className={`photo-lut-chip ${edits.overlayId === overlay.id ? 'active' : ''}`}>
+                <button type="button" onClick={() => onPickOverlay(overlay.id)} title={`Dùng lớp phủ ${overlay.title}`}>
+                  <Layers size={13} />
+                  <span>{overlay.title}</span>
+                </button>
+                <button
+                  type="button"
+                  className="photo-lut-remove"
+                  aria-label={`Xoá lớp phủ ${overlay.title}`}
+                  onClick={() => onRemoveOverlay(overlay.id)}
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+        {edits.overlayId && (
+          <>
+            <div className="photo-lut-chips" role="group" aria-label="Kiểu hoà trộn lớp phủ">
+              {OVERLAY_MODES.map((mode) => (
+                <button
+                  key={mode.id}
+                  type="button"
+                  className={`photo-tool-button ${edits.overlayMode === mode.id ? 'active-on' : ''}`}
+                  onClick={() => onPatch({ overlayMode: mode.id as OverlayMode })}
+                >
+                  {mode.label}
+                </button>
+              ))}
+            </div>
+            <EditSlider
+              label="Cường độ lớp phủ"
+              value={edits.overlayIntensity}
+              min={0}
+              max={100}
+              format={(value) => `${value}%`}
+              onBegin={onBegin}
+              onChange={(value) => onPatch({ overlayIntensity: value })}
+              onCommit={onEnd}
+            />
+          </>
+        )}
+      </div>
       {PRESET_GROUPS.map((group) => {
         const presets = PHOTO_PRESETS.filter((preset) => preset.group === group.id);
         const open = isOpen(group.id);
@@ -241,6 +321,80 @@ export function PhotoFiltersPanel({
         Danh mục màu máy ảnh tham chiếu gói dữ liệu mở DarkRoom-app 0.21.4 (Nhatkhongbuon/DarkRoom-app, NOTICE.md); tham số dựng lại,
         chạy hoàn toàn trên máy. Tên hãng và tên màu chỉ dùng để gọi tên kiểu màu, không liên kết với hãng máy ảnh.
       </p>
+    </div>
+  );
+}
+
+// ---- Panel Tăng cường (tính năng "Tăng cường" của Render LUT) ----
+
+const ENHANCE_LEVELS: { value: number; label: string }[] = [
+  { value: 25, label: 'Nhẹ' },
+  { value: 50, label: 'Vừa' },
+  { value: 75, label: 'Mạnh' },
+  { value: 100, label: 'Cực mạnh' },
+];
+
+export function PhotoEnhancePanel({
+  edits,
+  onBegin,
+  onPatch,
+  onEnd,
+}: {
+  edits: PhotoEdits;
+  onBegin: () => void;
+  onPatch: (patch: Partial<PhotoEdits>) => void;
+  onEnd: () => void;
+}) {
+  const activeLevel = ENHANCE_LEVELS.find((level) => level.value === edits.enhance);
+  return (
+    <div className="photo-tabbody" role="tabpanel">
+      <div className="photo-lut-block">
+        <div className="photo-lut-head">
+          <strong>Tăng cường</strong>
+          <span>Làm nổi chi tiết, ảnh rõ hơn hẳn — chạy trên máy, không gửi đi đâu</span>
+        </div>
+        <div className="photo-lut-chips" role="group" aria-label="Mức tăng cường">
+          {ENHANCE_LEVELS.map((level) => (
+            <button
+              key={level.value}
+              type="button"
+              className={`photo-tool-button ${edits.enhance === level.value ? 'active-on' : ''}`}
+              onClick={() => onPatch({ enhance: level.value })}
+            >
+              {level.label}
+            </button>
+          ))}
+        </div>
+        {edits.enhance > 0 && (
+          <>
+            <EditSlider
+              label="Mức tăng cường"
+              value={edits.enhance}
+              min={0}
+              max={100}
+              format={(value) => (activeLevel && value === activeLevel.value ? `${value}% · ${activeLevel.label}` : `${value}%`)}
+              onBegin={onBegin}
+              onChange={(value) => onPatch({ enhance: value })}
+              onCommit={onEnd}
+            />
+            <EditSlider
+              label="Mượt viền"
+              value={edits.enhanceSmooth}
+              min={0}
+              max={100}
+              format={(value) => `${value}%`}
+              onBegin={onBegin}
+              onChange={(value) => onPatch({ enhanceSmooth: value })}
+              onCommit={onEnd}
+            />
+          </>
+        )}
+        <p className="photo-preset-source">
+          Mức <strong>Cực mạnh</strong> chạy AI hai lượt: nét hơn hẳn mà da vẫn mịn, viền không có quầng. Thanh{' '}
+          <strong>Mượt viền</strong> giúp đường viền liền mạch, không răng cưa. Nếu muốn da mịn riêng vùng da, dùng tiếp{' '}
+          <strong>Da Người</strong> trong tab AI.
+        </p>
+      </div>
     </div>
   );
 }

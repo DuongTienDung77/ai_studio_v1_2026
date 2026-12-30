@@ -6,6 +6,17 @@ import { mixLutPixels, type ParsedCubeLut } from './lut';
 
 export type CropRect = { x: number; y: number; w: number; h: number };
 
+// Kiểu hoà trộn của lớp phủ ảnh (tính năng "Lớp phủ" của Render LUT).
+export type OverlayMode = 'screen' | 'soft-light' | 'lighten' | 'multiply' | 'overlay';
+
+export const OVERLAY_MODES: { id: OverlayMode; label: string }[] = [
+  { id: 'screen', label: 'Rò sáng' },
+  { id: 'soft-light', label: 'Ánh mềm' },
+  { id: 'lighten', label: 'Sáng hoà' },
+  { id: 'multiply', label: 'Đậm bản in' },
+  { id: 'overlay', label: 'Kính phân lớp' },
+];
+
 export type PhotoEdits = {
   preset: string;
   exposure: number; // -100..100, mapped to ±1 stop
@@ -25,6 +36,11 @@ export type PhotoEdits = {
   aiSkin: number; // 0..100, mịn da riêng vùng da nhận diện bằng AI (chạy trên máy)
   lutId: string; // id của LUT .cube đã nạp trong phiên ("" = không dùng)
   lutIntensity: number; // 0..100 — thanh "Cường độ LUT" của Render LUT
+  enhance: number; // 0..100 — công cụ "Tăng cường" của Render LUT: nổi chi tiết
+  enhanceSmooth: number; // 0..100 — thanh "Mượt viền": viền liền mạch, không răng cưa/quầng
+  overlayId: string; // id của lớp phủ ảnh đã nạp trong phiên ("" = không dùng)
+  overlayIntensity: number; // 0..100 — đậm nhạt lớp phủ
+  overlayMode: OverlayMode; // kiểu hoà trộn lớp phủ
   rotate: 0 | 90 | 180 | 270;
   flipH: boolean;
   flipV: boolean;
@@ -52,6 +68,11 @@ export const DEFAULT_EDITS: PhotoEdits = {
   aiSkin: 0,
   lutId: '',
   lutIntensity: 100,
+  enhance: 0,
+  enhanceSmooth: 0,
+  overlayId: '',
+  overlayIntensity: 100,
+  overlayMode: 'screen',
   rotate: 0,
   flipH: false,
   flipV: false,
@@ -165,12 +186,12 @@ export const PHOTO_PRESETS: PhotoPreset[] = [
 const PRESET_FIELDS: (keyof PhotoEdits)[] = [
   'exposure', 'brightness', 'contrast', 'saturation', 'temperature', 'tint',
   'highlights', 'shadows', 'sharpen', 'vignette', 'grain', 'smoothSkin', 'skinTone',
-  'bgBlur', 'aiSkin',
+  'bgBlur', 'aiSkin', 'enhance', 'enhanceSmooth', 'overlayIntensity',
 ];
 
 export function applyPreset(current: PhotoEdits, preset: PhotoPreset): PhotoEdits {
-  // Tone/color reset to the preset's values; geometry (rotate/flip/crop) and
-  // LUT .cube riêng (lớp màu độc lập) survive.
+  // Tone/color reset to the preset's values; geometry (rotate/flip/crop),
+  // LUT .cube và lớp phủ ảnh (các lớp độc lập) survive.
   const reset: PhotoEdits = {
     ...DEFAULT_EDITS,
     rotate: current.rotate,
@@ -179,6 +200,9 @@ export function applyPreset(current: PhotoEdits, preset: PhotoPreset): PhotoEdit
     crop: { ...current.crop },
     lutId: current.lutId,
     lutIntensity: current.lutIntensity,
+    overlayId: current.overlayId,
+    overlayIntensity: current.overlayIntensity,
+    overlayMode: current.overlayMode,
   };
   return { ...reset, ...preset.edits, preset: preset.id };
 }
@@ -187,7 +211,7 @@ export function isEdited(edits: PhotoEdits): boolean {
   return (
     edits.preset !== 'original' || edits.rotate !== 0 || edits.flipH || edits.flipV ||
     edits.crop.x !== 0 || edits.crop.y !== 0 || edits.crop.w !== 1 || edits.crop.h !== 1 ||
-    edits.lutId !== '' ||
+    edits.lutId !== '' || edits.overlayId !== '' || edits.overlayMode !== 'screen' ||
     PRESET_FIELDS.some((field) => (edits[field] as number) !== (DEFAULT_EDITS[field] as number))
   );
 }
@@ -281,11 +305,12 @@ function sourceSize(source: PhotoSource): { width: number; height: number } {
 }
 
 // Full pipeline: transform → crop → tone/color pixel loop → LUT .cube →
-// sharpen → vignette → grain. `maxLongEdge` downscales the output (0 = keep full size).
+// enhance (Tăng cường) → sharpen → vignette → grain → overlay (Lớp phủ) →
+// retouch strokes. `maxLongEdge` downscales the output (0 = keep full size).
 export function renderPhoto(
   source: PhotoSource,
   edits: PhotoEdits,
-  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[]; masks?: PhotoMasks; lut?: ParsedCubeLut } = {},
+  options: { maxLongEdge?: number; background?: string; strokes?: RetouchStroke[]; masks?: PhotoMasks; lut?: ParsedCubeLut; overlay?: OverlayLayer } = {},
 ): HTMLCanvasElement {
   const { width: sw, height: sh } = sourceSize(source);
   const swap = edits.rotate === 90 || edits.rotate === 270;
@@ -340,8 +365,14 @@ export function renderPhoto(
     ctx.putImageData(imageData, 0, 0);
   }
   if (edits.sharpen > 0) applySharpen(ctx, outW, outH, edits.sharpen / 100 * 0.5);
+  // "Tăng cường" của Render LUT: nổi chi tiết sau lớp màu, trước hoàn thiện.
+  if (edits.enhance > 0) applyEnhance(ctx, outW, outH, edits.enhance, edits.enhanceSmooth);
   if (edits.vignette > 0) applyVignette(ctx, outW, outH, edits.vignette / 100);
   if (edits.grain > 0) applyGrain(ctx, outW, outH, edits.grain / 100);
+  // Lớp phủ ảnh nằm trên toàn bộ lớp màu — đúng chất "Lớp phủ" của Render LUT.
+  if (options.overlay && edits.overlayIntensity > 0) {
+    applyOverlay(ctx, outW, outH, options.overlay, edits.overlayIntensity);
+  }
   if (options.strokes && options.strokes.length > 0) applyRetouch(ctx, outW, outH, options.strokes);
   return out;
 }
@@ -422,6 +453,104 @@ function applySharpen(ctx: CanvasRenderingContext2D, width: number, height: numb
     }
   }
   ctx.putImageData(imageData, 0, 0);
+}
+
+// ---- Tăng cường (Render LUT): nổi chi tiết có kiểm soát viền ----
+
+// Lớp phủ ảnh: bitmap + kiểu hoà trộn. Bitmap do PhotoStudioApp đăng ký theo id.
+export type OverlayLayer = {
+  bitmap: PhotoSource;
+  mode: OverlayMode;
+};
+
+// Kế hoạch "Tăng cường" — hàm thuần để test. Mức ≥85 là "Cực mạnh": chạy HAI
+// lượt nét (đúng cơ chế Render LUT: nét hơn hẳn mà da vẫn mịn, viền không có
+// quầng). "Mượt viền" đè quầng bằng cách giảm lực ở biên tương phản mạnh và
+// chặn overshoot thấp dần khi tăng mức.
+export function enhancePlan(amount: number, smooth: number): { passes: number; gain: number; smooth: number; cap: number; edgeThreshold: number } {
+  const a = clamp(amount, 0, 100) / 100;
+  const s = clamp(smooth, 0, 100) / 100;
+  const passes = amount >= 85 ? 2 : 1;
+  const gain = passes === 2 ? a * 0.85 : a * 1.15;
+  return {
+    passes,
+    gain,
+    smooth: s,
+    cap: Math.round(46 - s * 24), // 46 → 22: chặn overshoot để không răng cưa
+    edgeThreshold: Math.round(26 - s * 12), // 26 → 14: vùng đè quầng quanh biên mạnh
+  };
+}
+
+function applyEnhance(ctx: CanvasRenderingContext2D, width: number, height: number, amount: number, smooth: number): void {
+  if (amount <= 0 || width < 3 || height < 3) return;
+  const plan = enhancePlan(amount, smooth);
+  for (let pass = 0; pass < plan.passes; pass++) applyEnhancePass(ctx, width, height, plan);
+}
+
+// Một lượt unsharp-mask theo độ sáng (luma): delta lấy từ chênh luma với bản
+// hoà mờ 3×3, áp đều cho 3 kênh màu để giữ cân bằng màu; viền mạnh bị đậm lực
+// theo "Mượt viền" và delta bị chặn trần để không sinh quầng.
+function applyEnhancePass(ctx: CanvasRenderingContext2D, width: number, height: number, plan: ReturnType<typeof enhancePlan>): void {
+  const imageData = ctx.getImageData(0, 0, width, height);
+  const data = imageData.data;
+  const count = width * height;
+  const luma = new Float32Array(count);
+  for (let p = 0, i = 0; p < count; p++, i += 4) {
+    luma[p] = 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
+  }
+  // Hoà mờ hộp 3×3 tách hai lượt (ngang rồi dọc) — nhẹ và ổn định.
+  const horizontal = new Float32Array(count);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      const left = x > 0 ? luma[i - 1] : luma[i];
+      const right = x < width - 1 ? luma[i + 1] : luma[i];
+      horizontal[i] = (luma[i] + left + right) / 3;
+    }
+  }
+  const blurred = new Float32Array(count);
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const i = row + x;
+      const up = y > 0 ? horizontal[i - width] : horizontal[i];
+      const down = y < height - 1 ? horizontal[i + width] : horizontal[i];
+      blurred[i] = (horizontal[i] + up + down) / 3;
+    }
+  }
+  for (let y = 0; y < height; y++) {
+    const row = y * width;
+    for (let x = 0; x < width; x++) {
+      const p = row + x;
+      const detail = luma[p] - blurred[p];
+      const edgeDamp = 1 - plan.smooth * Math.min(1, Math.abs(detail) / Math.max(1, plan.edgeThreshold));
+      let delta = detail * plan.gain * edgeDamp;
+      if (delta > plan.cap) delta = plan.cap;
+      else if (delta < -plan.cap) delta = -plan.cap;
+      if (delta === 0) continue;
+      const i = p * 4;
+      data[i] += delta;
+      data[i + 1] += delta;
+      data[i + 2] += delta;
+    }
+  }
+  ctx.putImageData(imageData, 0, 0);
+}
+
+// ---- Lớp phủ ảnh (Render LUT): lớp ảnh phủ trên cùng, cover-khít khung ----
+
+function applyOverlay(ctx: CanvasRenderingContext2D, width: number, height: number, layer: OverlayLayer, intensity: number): void {
+  const size = sourceSize(layer.bitmap);
+  if (size.width < 1 || size.height < 1) return;
+  const scale = Math.max(width / size.width, height / size.height);
+  const drawW = size.width * scale;
+  const drawH = size.height * scale;
+  ctx.save();
+  ctx.globalCompositeOperation = layer.mode;
+  ctx.globalAlpha = clamp(intensity, 0, 100) / 100;
+  ctx.drawImage(layer.bitmap as CanvasImageSource, (width - drawW) / 2, (height - drawH) / 2, drawW, drawH);
+  ctx.restore();
 }
 
 function applyVignette(ctx: CanvasRenderingContext2D, width: number, height: number, strength: number): void {
