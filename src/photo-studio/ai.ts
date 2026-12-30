@@ -51,6 +51,17 @@ function modelSourceUrls(): string[] {
   return AI_MODEL_SOURCES.map((source) => new URL(source, document.baseURI).href);
 }
 
+// Lỗi hủy việc — đúng tên "AbortError" để PhotoStudioApp nhận biết bấm Dừng.
+function createAbortError(): Error {
+  const error = new Error('Đã dừng tác vụ AI');
+  error.name = 'AbortError';
+  return error;
+}
+
+export function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 // Mô hình đã nằm trong máy chưa? (đã tải một lần nào đó trước đây)
 export async function isAiModelCached(): Promise<boolean> {
   try {
@@ -72,7 +83,8 @@ export async function isAiModelCached(): Promise<boolean> {
 
 // Tải mô hình về máy (một lần), lưu vào Cache API để lần sau dùng offline.
 // onProgress báo 0..1 cho thanh tiến trình trong hộp thoại "Tải mô hình AI?".
-export async function fetchAiModel(onProgress: (fraction: number) => void): Promise<Uint8Array> {
+// signal cho phép người dùng bấm "Dừng" để hủy giữa đường (tính năng Render LUT).
+export async function fetchAiModel(onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<Uint8Array> {
   let cache: Cache | null = null;
   try {
     if (typeof caches !== 'undefined') cache = await caches.open(AI_CACHE_NAME);
@@ -81,6 +93,7 @@ export async function fetchAiModel(onProgress: (fraction: number) => void): Prom
   }
   let lastError: unknown = null;
   for (const url of modelSourceUrls()) {
+    if (signal?.aborted) throw createAbortError();
     try {
       if (cache) {
         const hit = await cache.match(url).catch(() => undefined);
@@ -89,16 +102,17 @@ export async function fetchAiModel(onProgress: (fraction: number) => void): Prom
           return new Uint8Array(await hit.arrayBuffer());
         }
       }
-      return await downloadModel(url, cache, onProgress);
+      return await downloadModel(url, cache, onProgress, signal);
     } catch (error) {
+      if (isAbortError(error)) throw error;
       lastError = error;
     }
   }
   throw lastError instanceof Error ? lastError : new Error('không tải được mô hình AI');
 }
 
-async function downloadModel(url: string, cache: Cache | null, onProgress: (fraction: number) => void): Promise<Uint8Array> {
-  const response = await fetch(url);
+async function downloadModel(url: string, cache: Cache | null, onProgress: (fraction: number) => void, signal?: AbortSignal): Promise<Uint8Array> {
+  const response = await fetch(url, { signal });
   if (!response.ok) throw new Error('không tải được mô hình AI');
   const total = Number(response.headers.get('content-length')) || AI_MODEL_BYTES;
 
@@ -113,6 +127,10 @@ async function downloadModel(url: string, cache: Cache | null, onProgress: (frac
   const chunks: Uint8Array[] = [];
   let received = 0;
   for (;;) {
+    if (signal?.aborted) {
+      await reader.cancel().catch(() => undefined);
+      throw createAbortError();
+    }
     const step = await reader.read();
     if (step.done) break;
     if (step.value) {
@@ -186,9 +204,11 @@ function getSegmenter(bytes: Uint8Array): Promise<SegmenterLike> {
 
 // Chạy phân tích trên bản nền hiện tại (không có nét cọ). Kết quả là mặt nạ
 // "người" và "da" ở độ phân giải mô hình 256×256 — phóng lên kèm nội suy mềm
-// khi áp dụng nên mép tách tự nhiên.
-export async function runAiAnalysis(source: HTMLCanvasElement, frameKey: string, bytes: Uint8Array): Promise<AiMasks> {
+// khi áp dụng nên mép tách tự nhiên. signal cho phép dừng giữa đường.
+export async function runAiAnalysis(source: HTMLCanvasElement, frameKey: string, bytes: Uint8Array, signal?: AbortSignal): Promise<AiMasks> {
+  if (signal?.aborted) throw createAbortError();
   const segmenter = await getSegmenter(bytes);
+  if (signal?.aborted) throw createAbortError();
   const result = segmenter.segment(source);
   const masks = result.confidenceMasks ?? [];
   if (masks.length < 4) {
