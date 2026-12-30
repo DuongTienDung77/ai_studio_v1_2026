@@ -449,7 +449,7 @@ export function Sidebar({
             </div>
         </div>
         <div className="text-center pb-4">
-          <h1 className="text-2xl font-bold text-black dark:text-white">ART STUDIO - MTA PRODUCTION</h1>
+          <h1 className="text-2xl font-bold text-black dark:text-white">HÀN PHONG AI STUDIO</h1>
           {/* Removed old contact info */}
         </div>
         
