@@ -15,13 +15,15 @@
 .photo-ai-empty { display: flex; flex-direction: column; gap: 8px; }
 .photo-ai-empty p { margin: 0; color: #93a1ad; font-size: 12px; line-height: 1.55; }
 
-/* Hộp thoại "Tải mô hình AI?" — hỏi trước khi tải mô hình về máy lần đầu. */
-.photo-ai-modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(5, 8, 14, .72); backdrop-filter: blur(4px); }
-.photo-ai-modal-card { width: min(410px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 20px 18px 15px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface-2); box-shadow: 0 24px 70px rgba(0, 0, 0, .55); }
-.photo-ai-modal-card h3 { margin: 0; color: #eef4f5; font-size: 16px; font-weight: 700; }
-.photo-ai-modal-card p { margin: 0; color: #a7b3bd; font-size: 12.5px; line-height: 1.6; }
-.photo-ai-modal-card small { color: var(--muted-2); font-size: 10.5px; line-height: 1.5; }
-.photo-ai-modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 42px; height: 42px; border: 1px solid rgba(117, 216, 242, .45); border-radius: 10px; background: rgba(117, 216, 242, .12); color: var(--cyan); }
+/* Hộp thoại "Tải mô hình AI?" — hỏi trước khi tải mô hình về máy lần đầu.
+   Da kính lỏng theo ngôn ngữ Render LUTs. */
+.photo-ai-modal { position: fixed; inset: 0; z-index: 90; display: flex; align-items: center; justify-content: center; padding: 18px; background: rgba(10, 10, 12, .68); backdrop-filter: blur(14px); }
+.photo-ai-modal-card { width: min(410px, 100%); display: flex; flex-direction: column; gap: 12px; padding: 22px 20px 17px; border: 1px solid rgba(255, 255, 255, .14); border-radius: 22px; background: linear-gradient(165deg, rgba(255, 255, 255, .09), rgba(255, 255, 255, .035) 42%, rgba(10, 12, 16, .3)); backdrop-filter: blur(24px) saturate(150%); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .16), 0 28px 80px rgba(0, 0, 0, .55); }
+.photo-ai-modal-card h3 { margin: 0; color: #f2f6fb; font-size: 17px; font-weight: 700; letter-spacing: -.01em; }
+.photo-ai-modal-card p { margin: 0; color: #b6c0cb; font-size: 13px; line-height: 1.6; }
+.photo-ai-modal-card small { color: #8b98a6; font-size: 11px; line-height: 1.5; }
+.photo-ai-modal-icon { display: inline-flex; align-items: center; justify-content: center; width: 46px; height: 46px; border: 1px solid rgba(125, 211, 252, .45); border-radius: 15px; background: linear-gradient(150deg, rgba(125, 211, 252, .25), rgba(255, 255, 255, .08)); color: #aee6fb; box-shadow: 0 8px 24px rgba(125, 211, 252, .22); }
 .photo-ai-modal-actions { display: flex; gap: 9px; margin-top: 2px; }
-.photo-ai-progress { height: 7px; border-radius: 99px; background: rgba(255, 255, 255, .08); overflow: hidden; }
-.photo-ai-progress span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #70d1eb, #9ae4ef); transition: width .18s ease; }
+.photo-ai-modal-actions .photo-primary-button, .photo-ai-modal-actions .photo-ghost-button { border-radius: 999px; min-height: 42px; }
+.photo-ai-progress { height: 8px; border-radius: 99px; background: rgba(255, 255, 255, .09); overflow: hidden; box-shadow: inset 0 1px 2px rgba(0, 0, 0, .45); }
+.photo-ai-progress span { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #67d6f4, #93b6ff); box-shadow: 0 0 12px rgba(103, 214, 244, .55); transition: width .18s ease; }
