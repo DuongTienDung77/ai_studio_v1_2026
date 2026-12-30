@@ -24,6 +24,7 @@ import {
   Upload,
   Wand2,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   applyPreset,
@@ -48,6 +49,7 @@ import {
   decodeMasksFromBlob,
   encodeMasksToBlob,
   fetchAiModel,
+  isAbortError,
   isAiModelCached,
   runAiAnalysis,
   type AiMasks,
@@ -60,6 +62,7 @@ import {
   PhotoAIDialog,
   PhotoAIPanel,
   PhotoBeautyPanel,
+  PhotoEnhancePanel,
   PhotoExportPanel,
   PhotoFiltersPanel,
   PhotoFramePanel,
@@ -88,7 +91,7 @@ type PhotoItem = {
   future: PhotoState[];
 };
 
-type ToolId = 'filters' | 'ai' | 'adjust' | 'beauty' | 'frame' | 'export';
+type ToolId = 'filters' | 'enhance' | 'ai' | 'adjust' | 'beauty' | 'frame' | 'export';
 
 type CropDrag = {
   mode: 'move' | 'nw' | 'ne' | 'se' | 'sw';
@@ -102,12 +105,32 @@ type CropDrag = {
 
 const TOOLS: { id: ToolId; label: string; icon: typeof Wand2 }[] = [
   { id: 'filters', label: 'Bộ lọc', icon: Wand2 },
+  { id: 'enhance', label: 'Tăng cường', icon: Zap },
   { id: 'ai', label: 'AI', icon: Blend },
   { id: 'beauty', label: 'Làm đẹp', icon: Sparkles },
   { id: 'adjust', label: 'Điều chỉnh', icon: SlidersHorizontal },
   { id: 'frame', label: 'Khung hình', icon: Crop },
   { id: 'export', label: 'Xuất ảnh', icon: Download },
 ];
+
+// Vòng % cạnh nút Dừng — đúng chất "vòng %" của Render LUT khi tác vụ chạy.
+function BusyRing({ percent }: { percent: number }) {
+  const radius = 8;
+  const circumference = 2 * Math.PI * radius;
+  const bounded = Math.min(1, Math.max(0, percent));
+  return (
+    <svg width="22" height="22" viewBox="0 0 22 22" aria-hidden="true" className="photo-busy-ring">
+      <circle cx="11" cy="11" r={radius} fill="none" stroke="rgba(255,255,255,.25)" strokeWidth="2.5" />
+      <circle
+        cx="11" cy="11" r={radius} fill="none" stroke="#7dd3fc" strokeWidth="2.5" strokeLinecap="round"
+        strokeDasharray={circumference.toFixed(2)}
+        strokeDashoffset={(circumference * (1 - bounded)).toFixed(2)}
+        transform="rotate(-90 11 11)"
+      />
+      <text x="11" y="14.5" textAnchor="middle" fontSize="7.5" fill="#eef2f7" fontWeight="700">{Math.round(bounded * 100)}</text>
+    </svg>
+  );
+}
 
 // Mức xuất theo công thức độ phân giải chung: Gốc hoặc 2K/4K/8K
 // (cạnh dài 2048/4096/8192 — đúng cặp px nếu ảnh đúng tỉ lệ chuẩn).
@@ -141,6 +164,15 @@ export default function PhotoStudioApp() {
   // LUT .cube của phiên (tính năng lấy từ Render LUT): dữ liệu giữ trong bộ nhớ
   // tab, danh sách id + tên để hiện trong tab Bộ lọc.
   const [photoLuts, setPhotoLuts] = useState<{ id: string; title: string }[]>([]);
+  // Lớp phủ ảnh (tính năng "Lớp phủ" của Render LUT): bitmap giữ trong bộ nhớ tab.
+  const [photoOverlays, setPhotoOverlays] = useState<{ id: string; title: string }[]>([]);
+  const overlayBitmapsRef = useRef<Record<string, PhotoBitmap>>({});
+  // Nút Dừng (tính năng Render LUT): hủy tác vụ AI (tải mô hình/phân tích) và
+  // vòng xuất nhiều ảnh bất cứ lúc nào, kể cả khi đang lưu ảnh.
+  const [canStopTask, setCanStopTask] = useState(false);
+  const [busyPercent, setBusyPercent] = useState<number | null>(null);
+  const aiAbortRef = useRef<AbortController | null>(null);
+  const stopExportRef = useRef(false);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageFrameRef = useRef<HTMLDivElement>(null);
@@ -228,7 +260,9 @@ export default function PhotoStudioApp() {
       const strokes: RetouchStroke[] = cropMode ? [] : activeItem.strokes;
       const masks = cropMode ? undefined : masksForRender;
       const lut = edits.lutId ? getRegisteredLut(edits.lutId) : undefined;
-      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX, masks, lut });
+      const overlayBitmap = edits.overlayId ? overlayBitmapsRef.current[edits.overlayId] : undefined;
+      const overlay = overlayBitmap ? { bitmap: overlayBitmap, mode: edits.overlayMode } : undefined;
+      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX, masks, lut, overlay });
       baseRenderRef.current = base;
       canvas.width = base.width;
       canvas.height = base.height;
@@ -354,33 +388,66 @@ export default function PhotoStudioApp() {
   async function analyzeActivePhoto(): Promise<void> {
     if (!activeItem || !baseRenderRef.current || aiBusy) return;
     setAiBusy(true);
+    setBusy('Đang phân tích AI trên máy…');
+    setCanStopTask(true);
+    setBusyPercent(null);
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
     try {
       let bytes = aiModelBytesRef.current;
       if (!bytes) {
-        bytes = await fetchAiModel(() => undefined);
+        bytes = await fetchAiModel(() => undefined, controller.signal);
         aiModelBytesRef.current = bytes;
       }
-      const masks = await runAiAnalysis(baseRenderRef.current, maskFrameKey(activeItem.edits), bytes);
+      const masks = await runAiAnalysis(baseRenderRef.current, maskFrameKey(activeItem.edits), bytes, controller.signal);
       setAiMasks((current) => ({ ...current, [activeItem.id]: masks }));
       flash('Đã phân tích ảnh bằng AI trên máy');
-    } catch {
-      setNotice('Không chạy được AI trên máy này — cần trình duyệt hiện đại (Chrome, Edge, Safari mới nhất).');
-      setAiDialog({ phase: 'error', progress: 1 });
+    } catch (error) {
+      if (isAbortError(error)) {
+        setNotice('Đã dừng tác vụ AI.');
+      } else {
+        setNotice('Không chạy được AI trên máy này — cần trình duyệt hiện đại (Chrome, Edge, Safari mới nhất).');
+        setAiDialog({ phase: 'error', progress: 1 });
+      }
     } finally {
+      aiAbortRef.current = null;
       setAiBusy(false);
+      setBusy('');
+      setCanStopTask(false);
     }
   }
 
   async function startAiModelDownload(): Promise<void> {
     setAiDialog({ phase: 'download', progress: 0 });
+    setBusy('Đang tải mô hình AI…');
+    setCanStopTask(true);
+    setBusyPercent(null);
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
     try {
-      const bytes = await fetchAiModel((fraction) => setAiDialog({ phase: 'download', progress: fraction }));
+      const bytes = await fetchAiModel((fraction) => setAiDialog({ phase: 'download', progress: fraction }), controller.signal);
       aiModelBytesRef.current = bytes;
       setAiDialog(null);
       await analyzeActivePhoto();
-    } catch {
-      setAiDialog({ phase: 'error', progress: 1 });
+    } catch (error) {
+      if (isAbortError(error)) {
+        setAiDialog(null);
+        setNotice('Đã dừng tải mô hình AI.');
+      } else {
+        setAiDialog({ phase: 'error', progress: 1 });
+      }
+    } finally {
+      aiAbortRef.current = null;
+      setBusy('');
+      setCanStopTask(false);
     }
+  }
+
+  // Nút Dừng — ngừng mọi tác vụ đang chạy (AI hoặc vòng xuất nhiều ảnh).
+  function stopTask(): void {
+    aiAbortRef.current?.abort();
+    stopExportRef.current = true;
+    flash('Đã dừng tác vụ');
   }
 
   async function requestAiAnalysis(): Promise<void> {
@@ -423,6 +490,44 @@ export default function PhotoStudioApp() {
       if (tool !== 'filters') setTool('filters');
     }
     if (lastError) setNotice(lastError);
+  }
+
+  // ---- Lớp phủ ảnh (tính năng "Lớp phủ" của Render LUT): nạp ảnh phủ vào
+  // phiên, giữ bitmap trong bộ nhớ tab như LUT; áp cho ảnh đang mở ngay. ----
+  async function addOverlayFiles(files: FileList | File[] | null): Promise<void> {
+    const list = Array.from(files ?? []).filter((file) => file.type.startsWith('image/'));
+    if (!list.length) { setNotice('Chọn ảnh PNG/JPG/WEBP để thêm lớp phủ.'); return; }
+    const added: { id: string; title: string }[] = [];
+    let lastError = '';
+    for (const file of list) {
+      if (file.size > MAX_FILE_BYTES) { flash(`${file.name} quá lớn (tối đa 25 MB)`); continue; }
+      try {
+        const decoded = await decodeImage(file);
+        const id = `ovl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+        overlayBitmapsRef.current[id] = decoded.bitmap;
+        added.push({ id, title: sanitizeStem(file.name) || 'Lớp phủ' });
+      } catch {
+        lastError = `Không đọc được lớp phủ “${file.name}”.`;
+      }
+    }
+    if (added.length) {
+      setPhotoOverlays((current) => [...current.filter((overlay) => !added.some((one) => one.id === overlay.id)), ...added]);
+      if (activeItem) {
+        patchActiveEdits({ overlayId: added[added.length - 1].id, overlayIntensity: activeItem.edits.overlayIntensity || 100 }, snapshotState(activeItem));
+      }
+      flash(`Đã thêm ${added.length} lớp phủ`);
+    }
+    if (lastError) setNotice(lastError);
+  }
+
+  function removeOverlay(id: string): void {
+    const bitmap = overlayBitmapsRef.current[id];
+    if (bitmap) {
+      releaseBitmap(bitmap);
+      delete overlayBitmapsRef.current[id];
+    }
+    setPhotoOverlays((current) => current.filter((overlay) => overlay.id !== id));
+    if (activeItem?.edits.overlayId === id) patchActiveEdits({ overlayId: '' });
   }
 
   async function acceptFiles(files: FileList | File[] | null): Promise<void> {
@@ -791,12 +896,15 @@ export default function PhotoStudioApp() {
       : undefined;
     // Đầu tiên render ở kích thước gốc hoặc thu về cạnh dài của mức (không phóng
     // to trong pipeline — chất lượng phóng to xử lý riêng bên dưới).
+    const overlayBitmap = item.edits.overlayId ? overlayBitmapsRef.current[item.edits.overlayId] : undefined;
+    const overlay = overlayBitmap ? { bitmap: overlayBitmap, mode: item.edits.overlayMode } : undefined;
     const canvas = renderPhoto(item.bitmap, item.edits, {
       maxLongEdge: tier ? Math.min(TIER_LONG_EDGE[tier], Math.max(size.width, size.height)) : 0,
       background: exportFormat === 'jpeg' ? '#ffffff' : undefined,
       strokes: item.strokes,
       masks: exportMasks,
       lut: item.edits.lutId ? getRegisteredLut(item.edits.lutId) : undefined,
+      overlay,
     });
     let out = canvas;
     if (tier) {
@@ -847,19 +955,29 @@ export default function PhotoStudioApp() {
 
   async function exportAll() {
     if (!photos.length || busy) return;
+    stopExportRef.current = false;
+    setCanStopTask(true);
     setBusy(`Đang xuất 0/${photos.length} ảnh…`);
+    setBusyPercent(0);
+    let downloaded = 0;
     try {
       for (let index = 0; index < photos.length; index++) {
+        if (stopExportRef.current) { flash(`Đã dừng — đã tải ${downloaded}/${photos.length} ảnh về thiết bị`); return; }
         setBusy(`Đang xuất ${index + 1}/${photos.length} ảnh…`);
+        setBusyPercent((index + 1) / photos.length);
         const blob = await renderExportBlob(photos[index]);
         if (blob) {
           triggerDownload(blob, `hp-photo-${sanitizeStem(photos[index].name)}.${EXPORT_FORMAT_META[exportFormat].ext}`);
+          downloaded += 1;
           await new Promise((resolve) => window.setTimeout(resolve, 350));
         }
       }
       flash(`Đã tải ${photos.length} ảnh về thiết bị`);
     } finally {
+      stopExportRef.current = false;
+      setCanStopTask(false);
       setBusy('');
+      setBusyPercent(null);
     }
   }
 
@@ -1055,6 +1173,12 @@ export default function PhotoStudioApp() {
                     setPhotoLuts((current) => current.filter((lut) => lut.id !== id));
                     if (activeItem.edits.lutId === id) patchActiveEdits({ lutId: '' });
                   }}
+                  overlays={photoOverlays}
+                  onAddOverlay={(files) => void addOverlayFiles(files)}
+                  onPickOverlay={(id) => {
+                    patchActiveEdits({ overlayId: id, overlayIntensity: activeItem.edits.overlayIntensity || 100 }, snapshotState(activeItem));
+                  }}
+                  onRemoveOverlay={removeOverlay}
                   onBegin={beginGesture}
                   onPatch={updateActive}
                   onEnd={endGesture}
@@ -1062,6 +1186,15 @@ export default function PhotoStudioApp() {
                     const next = applyPreset(activeItem.edits, preset);
                     patchActiveEdits({ ...next }, snapshotState(activeItem));
                   }}
+                />
+              )}
+
+              {tool === 'enhance' && activeItem && (
+                <PhotoEnhancePanel
+                  edits={activeItem.edits}
+                  onBegin={beginGesture}
+                  onPatch={updateActive}
+                  onEnd={endGesture}
                 />
               )}
 
@@ -1159,7 +1292,23 @@ export default function PhotoStudioApp() {
         <span className="footer-note">HP Photo — công cụ chỉnh sửa ảnh thuộc hệ sinh thái Hàn Phong AI.</span>
       </footer>
 
-      {busy && <div className="photo-busy"><Loader2 className="spin" size={16} /><span>{busy}</span></div>}
+      {busy && (
+        <div className="photo-busy">
+          {busyPercent != null ? <BusyRing percent={busyPercent} /> : <Loader2 className="spin" size={16} />}
+          <span>{busy}</span>
+          {canStopTask && (
+            <button
+              type="button"
+              className="photo-busy-stop"
+              style={{ minHeight: 30, padding: '0 14px', marginLeft: 4, borderRadius: 999, cursor: 'pointer', border: '1px solid rgba(255,141,130,.55)', background: 'rgba(255,141,130,.14)', color: '#ffb4a8', fontSize: 12, fontWeight: 700 }}
+              onClick={stopTask}
+              aria-label="Dừng tác vụ"
+            >
+              Dừng
+            </button>
+          )}
+        </div>
+      )}
       {toast && <div className="toast-message"><Check size={15} />{toast}</div>}
 
       {aiDialog && (
