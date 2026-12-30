@@ -1,26 +1,39 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@0,500;0,600;1,500&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700;9..40,800&display=swap');
 
+/* === HÀN PHONG AI · LIQUID GLASS (theo ngôn ngữ thiết kế Render LUTs) ===
+   Nền tối sâu có quầng sáng ambient, bề mặt kính mờ trong suốt, viền sáng
+   1px với highlight.Specular trên mép trên, điều khiển hình viên thuốc,
+   bo góc lớn. Toàn bộ lớp vỏ nằm ở cuối file (LIQUID GLASS REDESIGN). */
 :root {
   font-family: 'DM Sans', Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-  color: #f1f1ee;
-  background: #0c0f16;
+  color: #f2f6fb;
+  background: #06080d;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
-  --page: #0c0f16;
-  --surface: #121722;
-  --surface-2: #171e2b;
-  --surface-3: #1d2634;
-  --line: rgba(219, 229, 238, .105);
-  --line-strong: rgba(219, 229, 238, .18);
-  --ink: #f1f1ee;
-  --muted: #929ba9;
-  --muted-2: #667180;
-  --cyan: #75d8f2;
-  --cyan-soft: rgba(117, 216, 242, .12);
-  --ivory: #ece8dd;
+  --page: #06080d;
+  --surface: rgba(255, 255, 255, .055);
+  --surface-2: rgba(255, 255, 255, .085);
+  --surface-3: rgba(255, 255, 255, .12);
+  --glass-deep: rgba(13, 19, 30, .62);
+  --line: rgba(214, 233, 255, .1);
+  --line-strong: rgba(214, 233, 255, .18);
+  --ink: #f2f6fb;
+  --muted: #9aa8ba;
+  --muted-2: #67758a;
+  --cyan: #79dcf6;
+  --cyan-soft: rgba(121, 220, 246, .14);
+  --accent-2: #97b4ff;
+  --ivory: #eef2f8;
   --danger: #ff9c90;
   --mono: 'DM Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
-  --serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
+  --serif: 'DM Sans', Inter, ui-sans-serif, system-ui, sans-serif;
+  --r-xl: 24px;
+  --r-lg: 18px;
+  --r-md: 13px;
+  --r-sm: 9px;
+  --glass-hi: inset 0 1px 0 rgba(255, 255, 255, .16);
+  --glass-shadow: 0 24px 70px rgba(2, 6, 14, .5);
+  --accent-grad: linear-gradient(135deg, #6fd3f2, #93b6ff);
 }
 
 * { box-sizing: border-box; }
@@ -31,9 +44,14 @@ button { color: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, a:focus-visible { outline: 2px solid var(--cyan); outline-offset: 3px; }
 button:disabled { cursor: not-allowed; opacity: .65; }
 a { color: inherit; }
-::selection { background: rgba(117, 216, 242, .3); color: white; }
+::selection { background: rgba(121, 220, 246, .32); color: white; }
 
-.app-shell { min-height: 100vh; overflow-x: hidden; overflow-x: clip; background: radial-gradient(ellipse at 75% -18%, rgba(37, 56, 78, .22), transparent 46%), var(--page); }
+/* Ambient aurora nền trang — ba quầng sáng mềm tạo chiều sâu kiểu kính lỏng. */
+.app-shell { min-height: 100vh; overflow-x: hidden; overflow-x: clip; background:
+  radial-gradient(1000px 560px at 10% -10%, rgba(64, 132, 255, .17), transparent 62%),
+  radial-gradient(900px 520px at 92% -14%, rgba(121, 220, 246, .13), transparent 58%),
+  radial-gradient(1100px 720px at 50% 120%, rgba(151, 180, 255, .1), transparent 62%),
+  var(--page); }
 .topbar { position: relative; z-index: 4; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; row-gap: 9px; min-height: 73px; padding: 0 clamp(20px, 5vw, 80px); border-bottom: 1px solid var(--line); background: rgba(12, 15, 22, .86); }
 .brand-lockup { display: inline-flex; align-items: center; gap: 11px; text-decoration: none; min-width: 220px; }
 .brand-symbol { position: relative; display: grid; width: 34px; height: 34px; place-items: center; overflow: hidden; border: 1px solid rgba(117, 216, 242, .5); border-radius: 10px 10px 10px 3px; color: var(--cyan); font-family: var(--serif); font-size: 23px; line-height: 1; }
