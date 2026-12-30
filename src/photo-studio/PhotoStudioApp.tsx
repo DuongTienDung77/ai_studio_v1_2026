@@ -52,6 +52,7 @@ import {
   runAiAnalysis,
   type AiMasks,
 } from './ai';
+import { getRegisteredLut, parseCubeLut, registerLut, type ParsedCubeLut } from './lut';
 import { brushFraction, centeredAspectRect, decodeImage, releaseBitmap, sanitizeStem, type PhotoBitmap } from './photo-utils';
 import {
   ASPECT_OPTIONS,
@@ -137,6 +138,9 @@ export default function PhotoStudioApp() {
   const [aiBusy, setAiBusy] = useState(false);
   const [aiDialog, setAiDialog] = useState<{ phase: 'ask' | 'download' | 'error'; progress: number } | null>(null);
   const aiModelBytesRef = useRef<Uint8Array | null>(null);
+  // LUT .cube của phiên (tính năng lấy từ Render LUT): dữ liệu giữ trong bộ nhớ
+  // tab, danh sách id + tên để hiện trong tab Bộ lọc.
+  const [photoLuts, setPhotoLuts] = useState<{ id: string; title: string }[]>([]);
 
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const stageFrameRef = useRef<HTMLDivElement>(null);
@@ -223,7 +227,8 @@ export default function PhotoStudioApp() {
       // Nét retouch tính theo khung đã cắt — tạm ẩn khi đang xem khung cắt.
       const strokes: RetouchStroke[] = cropMode ? [] : activeItem.strokes;
       const masks = cropMode ? undefined : masksForRender;
-      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX, masks });
+      const lut = edits.lutId ? getRegisteredLut(edits.lutId) : undefined;
+      const base = renderPhoto(activeItem.bitmap, edits, { maxLongEdge: PREVIEW_MAX, masks, lut });
       baseRenderRef.current = base;
       canvas.width = base.width;
       canvas.height = base.height;
@@ -386,6 +391,38 @@ export default function PhotoStudioApp() {
     }
     // Lần đầu dùng AI — hỏi trước khi tải mô hình, như DarkRoom.
     setAiDialog({ phase: 'ask', progress: 0 });
+  }
+
+  // ---- LUT .cube (tính năng lấy từ Render LUT): đọc tệp, đăng ký vào phiên
+  // và áp ngay cho ảnh đang mở. Lỗi đọc file hiện ở dòng thông báo. ----
+  async function addLutFiles(files: FileList | File[] | null): Promise<void> {
+    const list = Array.from(files ?? []).filter((file) => /\.(cube|txt)$/i.test(file.name) || file.type === 'text/plain');
+    if (!list.length) { setNotice('Chọn tệp .cube để thêm LUT.'); return; }
+    const added: { id: string; title: string }[] = [];
+    let lastError = '';
+    for (const file of list) {
+      try {
+        const text = await file.text();
+        const result = parseCubeLut(text, file.name.replace(/\.(cube|txt)$/i, ''));
+        if (result.ok) {
+          const id = registerLut(result.lut);
+          added.push({ id, title: result.lut.title });
+        } else {
+          lastError = result.error;
+        }
+      } catch {
+        lastError = `Không đọc được LUT “${file.name}”.`;
+      }
+    }
+    if (added.length) {
+      setPhotoLuts((current) => [...current.filter((lut) => !added.some((one) => one.id === lut.id)), ...added]);
+      if (activeItem) {
+        patchActiveEdits({ lutId: added[added.length - 1].id, lutIntensity: activeItem.edits.lutIntensity || 100 }, snapshotState(activeItem));
+      }
+      flash(`Đã thêm ${added.length} LUT`);
+      if (tool !== 'filters') setTool('filters');
+    }
+    if (lastError) setNotice(lastError);
   }
 
   async function acceptFiles(files: FileList | File[] | null): Promise<void> {
@@ -759,6 +796,7 @@ export default function PhotoStudioApp() {
       background: exportFormat === 'jpeg' ? '#ffffff' : undefined,
       strokes: item.strokes,
       masks: exportMasks,
+      lut: item.edits.lutId ? getRegisteredLut(item.edits.lutId) : undefined,
     });
     let out = canvas;
     if (tier) {
@@ -1008,6 +1046,18 @@ export default function PhotoStudioApp() {
                 <PhotoFiltersPanel
                   edits={activeItem.edits}
                   bitmap={activeItem.bitmap}
+                  luts={photoLuts}
+                  onAddLut={(files) => void addLutFiles(files)}
+                  onPickLut={(id) => {
+                    patchActiveEdits({ lutId: id, lutIntensity: activeItem.edits.lutIntensity || 100 }, snapshotState(activeItem));
+                  }}
+                  onRemoveLut={(id) => {
+                    setPhotoLuts((current) => current.filter((lut) => lut.id !== id));
+                    if (activeItem.edits.lutId === id) patchActiveEdits({ lutId: '' });
+                  }}
+                  onBegin={beginGesture}
+                  onPatch={updateActive}
+                  onEnd={endGesture}
                   onApplyPreset={(preset) => {
                     const next = applyPreset(activeItem.edits, preset);
                     patchActiveEdits({ ...next }, snapshotState(activeItem));
