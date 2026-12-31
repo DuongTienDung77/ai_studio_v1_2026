@@ -1,4 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Volume1, Volume2, VolumeX } from 'lucide-react';
+import { getNewYearAudio } from './newYearAudio';
+import type { SoundState } from './newYearAudio';
 
 type Zodiac = { emoji: string; name: string; han: string };
 type Particle = { left: number; delay: number; duration: number; size: number; hue: number };
@@ -60,6 +63,12 @@ const CSS = `
 @keyframes ny-swing{0%,100%{transform:rotate(-6deg)}50%{transform:rotate(6deg)}}
 .ny-skip{position:absolute;top:16px;right:16px;z-index:3;appearance:none;cursor:pointer;padding:9px 18px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f8ecd0;font-size:13px;font-weight:600;letter-spacing:.04em;transition:background .2s,transform .2s}
 .ny-skip:hover{background:rgba(255,255,255,.16);transform:translateY(-1px)}
+.ny-sound{position:absolute;top:16px;left:16px;z-index:3;display:inline-flex;align-items:center;gap:8px;appearance:none;cursor:pointer;padding:9px 16px;border-radius:999px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.08);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);color:#f8ecd0;font-size:13px;font-weight:600;letter-spacing:.04em;transition:background .2s,transform .2s}
+.ny-sound:hover{background:rgba(255,255,255,.16);transform:translateY(-1px)}
+.ny-sound:active{transform:scale(.97)}
+.ny-sound svg{width:15px;height:15px;flex:none}
+.ny-sound.is-hint{border-color:rgba(255,214,106,.55);animation:ny-sound-pulse 1.6s ease-in-out infinite}
+@keyframes ny-sound-pulse{0%,100%{box-shadow:0 0 10px rgba(255,196,64,.18)}50%{box-shadow:0 0 22px rgba(255,196,64,.5)}}
 .ny-content{position:relative;z-index:2;display:flex;flex-direction:column;align-items:center;gap:16px;max-width:960px;width:100%}
 .ny-kicker{margin:0;font-size:11px;font-weight:700;letter-spacing:.35em;text-transform:uppercase;color:rgba(248,236,208,.6)}
 .ny-title{margin:0;font-size:clamp(34px,7vw,62px);line-height:1.08;font-weight:800;text-shadow:0 0 34px rgba(255,150,40,.35)}
@@ -93,6 +102,8 @@ const CSS = `
 @media (max-width:560px){
  .ny-chip{padding:5px 9px}
  .ny-chip .ny-chip-name{display:none}
+ .ny-sound{padding:9px 11px}
+ .ny-sound .ny-sound-label{display:none}
  .ny-card{flex-direction:column;padding:16px 20px;gap:10px}
  .ny-card-copy{align-items:center;text-align:center}
 }
@@ -103,7 +114,10 @@ const CSS = `
 
 export default function NewYearIntro({ onEnter }: { onEnter: () => void }) {
   const [stage, setStage] = useState(0);
+  const [sound, setSound] = useState<SoundState>('blocked');
   const particles = useMemo(() => seededParticles(18), []);
+  const finaleSounded = useRef(false);
+  const audio = getNewYearAudio();
 
   // Stage 0: mở màn đèn lồng → 1..12: lần lượt 12 con giáp → 13: lời chúc + nút Vào web.
   useEffect(() => {
@@ -111,6 +125,54 @@ export default function NewYearIntro({ onEnter }: { onEnter: () => void }) {
     const timer = window.setTimeout(() => setStage(stage + 1), stage === 0 ? 1600 : STAGE_MS);
     return () => window.clearTimeout(timer);
   }, [stage]);
+
+  // Tiếng chuông dâng cao dần theo từng con giáp; trống + pháo hoa ở màn kết.
+  useEffect(() => {
+    if (stage >= 1 && stage <= 12) audio.chime(stage - 1);
+    if (stage >= FINALE_STAGE && !finaleSounded.current) {
+      finaleSounded.current = true;
+      audio.finale();
+    }
+  }, [stage, audio]);
+
+  // Trình duyệt chặn tự phát âm thanh: thử mở luôn, nếu chưa được thì
+  // mở ở lần chạm/phím đầu tiên của người dùng.
+  useEffect(() => {
+    let alive = true;
+    const apply = (ok: boolean) => {
+      if (alive && ok) setSound(audio.isMuted() ? 'muted' : 'playing');
+    };
+    void audio.unlock().then(apply);
+    const onGesture = () => {
+      void audio.unlock().then((ok) => {
+        if (!ok || !alive) return;
+        window.removeEventListener('pointerdown', onGesture);
+        window.removeEventListener('keydown', onGesture);
+        window.removeEventListener('touchstart', onGesture);
+        apply(true);
+      });
+    };
+    window.addEventListener('pointerdown', onGesture);
+    window.addEventListener('keydown', onGesture);
+    window.addEventListener('touchstart', onGesture);
+    return () => {
+      alive = false;
+      window.removeEventListener('pointerdown', onGesture);
+      window.removeEventListener('keydown', onGesture);
+      window.removeEventListener('touchstart', onGesture);
+      audio.stop();
+    };
+  }, [audio]);
+
+  const toggleSound = () => {
+    if (sound === 'playing') {
+      audio.setMuted(true);
+      setSound('muted');
+      return;
+    }
+    if (sound === 'muted') audio.setMuted(false);
+    void audio.unlock().then((ok) => setSound(ok ? 'playing' : 'blocked'));
+  };
 
   const spotlight = stage >= 1 && stage <= 12 ? ZODIACS[stage - 1] : null;
   const finale = stage >= FINALE_STAGE;
@@ -140,6 +202,16 @@ export default function NewYearIntro({ onEnter }: { onEnter: () => void }) {
         <span>🏮</span>
         <span>🏮</span>
       </div>
+
+      <button
+        type="button"
+        className={`ny-sound ${sound === 'blocked' ? 'is-hint' : ''}`}
+        onClick={toggleSound}
+        aria-label={sound === 'playing' ? 'Tắt âm thanh' : 'Bật âm thanh'}
+      >
+        {sound === 'playing' ? <Volume2 /> : sound === 'muted' ? <VolumeX /> : <Volume1 />}
+        <span className="ny-sound-label">{sound === 'playing' ? 'Tắt âm thanh' : 'Bật âm thanh'}</span>
+      </button>
 
       {!finale && (
         <button type="button" className="ny-skip" onClick={() => setStage(FINALE_STAGE)}>
