@@ -316,7 +316,7 @@
               >Deal</button>
               <button
                 type="button"
-                data-page="enter"
+                data-page="login"
                 data-vi-name="Vào web"
                 data-intro-title="Hàn Phong AI Studio"
                 data-vi-intro-title="Hàn Phong AI Studio"
@@ -840,9 +840,11 @@
     function post(type) {
       try { parent.postMessage({ source: "tet", type: type }, "*"); } catch (e) {}
     }
-    // Bao lì xì "Vào web" → vào thẳng app, không để trang gốc xử lý tiếp
+    // Bao lì xì "Vào web" → vào thẳng app, không để trang gốc xử lý tiếp.
+    // data-page dùng giá trị "login" (đã có pose sẵn trong expressions.js của
+    // trang gốc) nhưng click bị chặn ở đây để không mở popup đăng nhập.
     document.addEventListener("click", function (event) {
-      var button = event.target && event.target.closest ? event.target.closest('[data-page="enter"]') : null;
+      var button = event.target && event.target.closest ? event.target.closest('[data-page="login"]') : null;
       if (button) {
         event.stopPropagation();
         event.preventDefault();
